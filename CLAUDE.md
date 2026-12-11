@@ -12,7 +12,9 @@ way they are. Keep it updated when you finish meaningful work.
 > ORCA Workbench / OWB: same app. Only the name a person reads changed; the
 > import package `orca_workbench`, the command `orca-workbench`, the PyPI
 > distribution, the per-user config `~/.orca_workbench.json` and the
-> `ORCA_WORKBENCH_*` environment variables keep the old name (see Open work).
+> `ORCA_WORKBENCH_*` environment variables keep the old name, **for good**
+> (Christian, 2026-12-11: "pypi doesn't need to change and only the
+> display/official name changes"). No `orcastrator` command either.
 
 ## What this is
 A **Tkinter desktop GUI** for building, submitting, monitoring, and analysing
@@ -950,20 +952,21 @@ off the core path and gracefully degradable.
   487 tests.
 
 ## Open work / TODO
-- **Rename to Orcastrator: the package, command and PyPI name are still
-  undecided** (2026-12-11, branch `orcastrator-rename`, v1.7.0). Only the name a
-  person reads changed. Options put to Christian: (a) keep `orca_workbench` /
-  `orca-workbench` and add an `orcastrator` console entry point; (b) rename all
-  three. Facts for the decision: **`orcastrator` is TAKEN on PyPI** by an
-  unrelated, active ORCA high-throughput pipeline tool (v3.4.2, Nov 2025) whose
-  command is also `orcastrator` and whose config is `~/.orcastrator_config` - so
-  the distribution cannot be `orcastrator`, and an `orcastrator` command would
-  collide with that tool's if both were installed in one environment. A rename of
-  the import package also turns MoloM's cross-check tests into silent SKIPS
-  (its `tests/conftest.py` looks for an `orca_workbench` folder in
-  `ACH-Orca-Workbench`) unless MoloM is updated in the same breath. If the config
-  file is ever renamed, read `~/.orca_workbench.json` when the new one is missing
-  (the same pattern `config._legacy_config_path` already uses for
+- ~~Rename the package, command and PyPI name to Orcastrator too?~~ **DECIDED
+  2026-12-11: no.** `orca_workbench` / `orca-workbench` stay everywhere, and no
+  `orcastrator` console entry point is added. Why it was even a question:
+  **`orcastrator` is taken on PyPI** by an unrelated ORCA high-throughput
+  pipeline tool (TOML-configured CLI, first release 2025-05-05) whose command is
+  also `orcastrator`, so an `orcastrator` command here would overwrite that
+  tool's in a shared environment. The same PyPI account (`crabby`) owns
+  `orca-studio` (an ORCA output parser, first release 2025-05-29), which is why
+  this app's first name, ORCA Studio, was dropped on 2026-06-15 at PyPI prep.
+  Both names were arrived at independently here (ORCA Studio from 2026-05-30;
+  Orcastrator a long-held joke name). Keep in mind if the package is ever
+  renamed after all: renaming the import package turns MoloM's cross-check
+  tests into silent SKIPS (its `tests/conftest.py` looks for an
+  `orca_workbench` folder), and the config would need a fallback read of
+  `~/.orca_workbench.json` (the pattern `config._legacy_config_path` uses for
   `~/.orca_studio.json`).
 - **MoloM still says "ORCA Workbench"** - its `docs/ORCA_WORKBENCH.md`, its
   help text and its **"Send to ORCA Workbench"** button. This app quotes that

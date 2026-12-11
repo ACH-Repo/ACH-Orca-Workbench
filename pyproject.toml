@@ -3,8 +3,8 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 # NOTE: the app is called Orcastrator since 1.7.0 (it was ORCA Workbench), but
-# distribution, import package, and command are still "orca-workbench" /
-# `orca_workbench`. "orcastrator" itself is taken on PyPI by an unrelated ORCA
+# distribution, import package, and command stay "orca-workbench" /
+# `orca_workbench` (decided 2026-12-11: only the display name changes). "orcastrator" itself is taken on PyPI by an unrelated ORCA
 # pipeline tool (with an `orcastrator` command), just as the earlier name
 # "orca-studio" was taken by an unrelated ORCA output-parsing package.
 [project]
