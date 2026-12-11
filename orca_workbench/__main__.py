@@ -1,3 +1,6 @@
+# Orcastrator (called ORCA Workbench up to 1.6.0; the command and the import
+# package still carry the old name: `orca-workbench`, `orca_workbench`).
+#
 # Setup on Lido (one-time):
 #   1. Copy the whole orca_workbench source tree into a stable location, e.g.
 #         /work/<your_id>/hacks/orca_workbench
@@ -27,13 +30,15 @@ import sys
 
 
 def _print_usage():
-    print("Usage: orca-workbench [PROJECT.json] [--diagnose | --check-backends | --help]")
-    print("       Without arguments, launches the GUI with an empty project.")
+    print("Usage: orca-workbench [PROJECT.orcast] [--diagnose | --check-backends | --help]")
+    print("       Orcastrator (formerly ORCA Workbench). Without arguments, launches the")
+    print("       GUI with an empty project.")
     print()
     print("  --version, -V       Print the version, install location, python, and the")
     print("                      ORCA executable this install resolves — then exit. Use")
     print("                      it to confirm the command is wired to the current code.")
-    print("  PROJECT.json        Open this project file on startup.")
+    print("  PROJECT.orcast      Open this project file on startup. A project saved by")
+    print("                      ORCA Workbench <= 1.6 (PROJECT.json) opens the same way.")
     print("  --diagnose, -d      Launch with live self-diagnostics ON. Times each tab")
     print("                      build / project load / tab switch as you use the app,")
     print("                      and writes a perf .log to your home dir on quit — use")
@@ -45,19 +50,19 @@ def _print_usage():
     print("  --run FILE.inp      Headless, no GUI: on a SLURM login node, submit FILE.inp")
     print("                      as a proper batch job (node-local scratch + copy-back);")
     print("                      on a plain machine, run it locally (orca FILE > FILE.out).")
-    print("  --execute_project PROJECT.json")
+    print("  --execute_project PROJECT.orcast")
     print("                      Headless, no GUI: EXPAND the project's Workflow graph")
     print("                      (materialising any Transform/Combine geometries), then build")
     print("                      every resulting calc and submit them as a SLURM dependency")
     print("                      chain (login node) or run them locally in order (plain")
-    print("                      machine). Design the project in the GUI, copy project.json +")
+    print("                      machine). Design the project in the GUI, copy project.orcast +")
     print("                      XYZ_INI/ to the cluster, then run this - no Generate step")
     print("                      needed (it also generates any missing geometries from")
     print("                      SMILES). Add --local or --slurm to force the mode,")
     print("                      --confirm to list the plan and prompt before running, or")
     print("                      --no-expand to run only already-generated calcs.")
-    print("  --archive_export PROJECT.json")
-    print("                      Headless, no GUI: bundle the project (project.json +")
+    print("  --archive_export PROJECT.orcast")
+    print("                      Headless, no GUI: bundle the project (project.orcast +")
     print("                      calcs/ + XYZ_INI/ + TRANSFORM/) into one archive, first")
     print("                      generating all plots into FIGS_EXPORT/. Options:")
     print("                        --out PATH          archive path (default <proj>_export.<fmt>)")
@@ -89,7 +94,9 @@ def _cli():
     # command is wired to the current code, and shows exactly which orca is used.
     if "--version" in sys.argv or "-V" in sys.argv:
         import orca_workbench
-        print("orca-workbench {}".format(getattr(orca_workbench, "__version__", "?")))
+        print("{} {}  (command: orca-workbench)".format(
+            getattr(orca_workbench, "APP_NAME", "Orcastrator"),
+            getattr(orca_workbench, "__version__", "?")))
         print("  package : {}".format(os.path.dirname(os.path.abspath(orca_workbench.__file__))))
         print("  python  : {}".format(sys.executable))
         try:
@@ -126,7 +133,8 @@ def _cli():
     if "--execute_project" in sys.argv:
         idx = sys.argv.index("--execute_project")
         if idx + 1 >= len(sys.argv) or sys.argv[idx + 1].startswith("-"):
-            print("error: --execute_project needs a path to a project .json file")
+            print("error: --execute_project needs a path to a project file "
+                  "(.orcast, or a legacy .json)")
             sys.exit(2)
         force = "local" if "--local" in sys.argv else ("slurm" if "--slurm" in sys.argv else None)
 
@@ -150,7 +158,8 @@ def _cli():
     if "--archive_export" in sys.argv:
         idx = sys.argv.index("--archive_export")
         if idx + 1 >= len(sys.argv) or sys.argv[idx + 1].startswith("-"):
-            print("error: --archive_export needs a path to a project .json file")
+            print("error: --archive_export needs a path to a project file "
+                  "(.orcast, or a legacy .json)")
             sys.exit(2)
 
         def _opt(flag, default=None):

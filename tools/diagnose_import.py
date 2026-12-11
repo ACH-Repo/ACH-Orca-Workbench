@@ -1,4 +1,4 @@
-"""Try to import every file in a directory through ORCA Workbench's universal
+"""Try to import every file in a directory through Orcastrator's universal
 coordinate reader, logging what succeeds and what fails (and why).
 
 A triage aid for the Molecules-tab importer: point it at a folder of structure

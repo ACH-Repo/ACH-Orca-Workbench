@@ -86,7 +86,7 @@ class LivePlotWindow(tk.Toplevel):
             msg = ("Could not initialise matplotlib:\n  {}\n\n"
                    "Install it on the cluster with:\n"
                    "  pip install --user matplotlib\n\n"
-                   "(The rest of ORCA Workbench works without it — you just won't get "
+                   "(The rest of Orcastrator works without it — you just won't get "
                    "live plots.)".format(e))
             ttk.Label(self, text=msg, justify=tk.LEFT, wraplength=520).pack(
                 padx=20, pady=20)

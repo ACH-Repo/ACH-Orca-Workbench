@@ -176,7 +176,7 @@ def _infer_method_label(kw_line):
 
 def recipe_from_inp(inp_text):
     """Reconstruct a Recipe from an existing .inp (coords -> placeholder)."""
-    # Drop any ORCA Workbench provenance header first so it never becomes part of
+    # Drop any Orcastrator provenance header first so it never becomes part of
     # the reconstructed template (which would re-stamp/accumulate on rebuild).
     inp_text = provenance_mod.strip_block(inp_text)
     try:

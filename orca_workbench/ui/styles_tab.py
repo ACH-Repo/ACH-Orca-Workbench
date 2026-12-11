@@ -209,7 +209,7 @@ def _draw_preview(canvas, skin):
     canvas.create_rectangle(0, 0, w, h, fill=win, outline=win)
     # Titlebar.
     canvas.create_rectangle(0, 0, w, 20, fill=accent, outline=accent)
-    canvas.create_text(8, 10, text="ORCA Workbench", anchor="w", fill=afg,
+    canvas.create_text(8, 10, text="Orcastrator", anchor="w", fill=afg,
                        font=("TkDefaultFont", 8, "bold"))
     # Surface "paper" card.
     canvas.create_rectangle(10, 28, w - 10, h - 12, fill=surf, outline=border)

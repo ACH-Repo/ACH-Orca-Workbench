@@ -1,6 +1,6 @@
 # Installation
 
-ORCA Workbench is a Python package that installs a console command, `orca-workbench`.
+Orcastrator is a Python package that installs a console command, `orca-workbench`.
 Python **≥ 3.9** with **Tkinter** (bundled with most Python builds) is required;
 the heavy dependencies (`rdkit`, `openbabel-wheel`, `matplotlib`) are pulled in
 automatically.
@@ -71,7 +71,8 @@ orca-workbench --check-backends    # or: python -m orca_workbench --check-backen
 
 Probes whether RDKit / OpenBabel can generate coordinates on this machine (no GUI)
 — run it if structure generation misbehaves. Open a saved project directly with
-`orca-workbench myproject.json`.
+`orca-workbench myproject.orcast` (a project saved by ORCA Workbench 1.6 or older,
+`myproject.json`, opens the same way).
 
 !!! tip "Slow over X-forwarding? Run the self-diagnostics"
     `orca-workbench --diagnose` launches with live timing instrumentation and

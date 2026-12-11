@@ -1,7 +1,14 @@
 """Project state — a JSON file that holds the molecules and planned calculations.
 
 This is the persistent "memory" of the app between sessions. Open/save behaves
-like a document: File > Open project.json, edit, File > Save.
+like a document: File > Open <name>.orcast, edit, File > Save.
+
+The save file is plain JSON whatever it is called. Since 1.7.0 (the rename to
+Orcastrator) a project is saved as `<name>.orcast`, so a project can be told
+apart from the other JSON files the app writes and reads (recipes, reports,
+skins, the per-user config). Projects saved before that are `<name>.json`;
+they open unchanged and keep that name until the user does Save as. (`.owb`
+was the first idea for the extension and is taken by Origin.)
 
 Recipes are NOT stored here; they live as individual JSON files in data/recipes/
 (or a user-configurable recipe directory) so they can be shared between projects.
@@ -186,6 +193,68 @@ def new_calc_id():
     return uuid.uuid4().hex[:12]
 
 
+# Save-file extension. Every name a project file can have lives here, so the
+# file dialogs, the autosave, the CLI and the tests all agree.
+PROJECT_EXT = ".orcast"
+LEGACY_PROJECT_EXT = ".json"         # projects saved by ORCA Workbench <= 1.6
+PROJECT_EXTS = (PROJECT_EXT, LEGACY_PROJECT_EXT)
+
+# The scratch project a session autosaves to when it was started without a
+# project file. It lives in the launch directory. The legacy name is still
+# found (and offered for resuming) so an unsaved session from an older version
+# is not lost.
+TEMPSAVE_NAME = "tempsave" + PROJECT_EXT
+LEGACY_TEMPSAVE_NAMES = ("tempsave" + LEGACY_PROJECT_EXT,)
+
+
+def is_legacy_project_path(path):
+    # type: (Optional[str]) -> bool
+    """True for a project file with the pre-1.7 `.json` name."""
+    return bool(path) and os.path.splitext(path)[1].lower() == LEGACY_PROJECT_EXT
+
+
+def with_project_ext(path):
+    # type: (str) -> str
+    """`path` with the project extension added unless it already ends in one
+    a project may have (`.orcast`, or a legacy `.json` the user typed on
+    purpose). 'run2' -> 'run2.orcast'; 'run.v2' -> 'run.v2.orcast'."""
+    if os.path.splitext(path)[1].lower() in PROJECT_EXTS:
+        return path
+    return path + PROJECT_EXT
+
+
+def project_filetypes(for_save=False):
+    # type: (bool) -> list
+    """Tk `filetypes` for the project dialogs. Open lists both names (old
+    projects are still `.json`); Save offers only `.orcast`."""
+    if for_save:
+        return [("Orcastrator project", "*" + PROJECT_EXT)]
+    return [("Orcastrator project", "*{} *{}".format(PROJECT_EXT, LEGACY_PROJECT_EXT)),
+            ("Orcastrator project (new)", "*" + PROJECT_EXT),
+            ("Legacy project (ORCA Workbench .json)", "*" + LEGACY_PROJECT_EXT),
+            ("All files", "*.*")]
+
+
+def is_tempsave_path(path):
+    # type: (Optional[str]) -> bool
+    """True if `path` is a scratch autosave (current or legacy name), i.e. a
+    project the user never named."""
+    if not path:
+        return False
+    return os.path.basename(path) in (TEMPSAVE_NAME,) + LEGACY_TEMPSAVE_NAMES
+
+
+def find_tempsave(dirpath):
+    # type: (str) -> Optional[str]
+    """The scratch autosave left in `dirpath` by an earlier unsaved session,
+    or None. The current name wins over a legacy one."""
+    for name in (TEMPSAVE_NAME,) + LEGACY_TEMPSAVE_NAMES:
+        path = os.path.abspath(os.path.join(dirpath, name))
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def load_project(path):
     # type: (str) -> Project
     with open(path, "r", encoding="utf-8") as f:
@@ -202,7 +271,7 @@ def save_project(project, path=None):
     target = os.path.abspath(target)
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
     dirpath = os.path.dirname(target)
-    fd, tmp = tempfile.mkstemp(prefix=".project_", suffix=".json.tmp", dir=dirpath)
+    fd, tmp = tempfile.mkstemp(prefix=".project_", suffix=".tmp", dir=dirpath)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(project.to_dict(), f, indent=2)

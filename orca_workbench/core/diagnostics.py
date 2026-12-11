@@ -1,4 +1,4 @@
-"""Lightweight, opt-in runtime diagnostics for ORCA Workbench.
+"""Lightweight, opt-in runtime diagnostics for Orcastrator.
 
 Why this exists: on the Lido gateway the app is shown over X11 forwarding, where
 every Tk widget operation is a network round-trip — so a widget-heavy UI can feel
@@ -213,8 +213,8 @@ def write_log(path=None):
         _ver = "?"
     rtt = _env.get("x_roundtrip_ms", -1)
     lines = []
-    lines.append("ORCA Workbench diagnostics log")
-    lines.append("=" * 32)
+    lines.append("Orcastrator diagnostics log")
+    lines.append("=" * len(lines[0]))
     lines.append("generated:   " + time.strftime("%Y-%m-%d %H:%M:%S"))
     lines.append("app version: " + str(_ver))
     lines.append("")

@@ -2071,7 +2071,7 @@ def define_geom_in_molom(parent, app, xyz_path, on_spec, slot="editor_3d_path"):
                                                                     exc))
         return
     app.set_status("MoloM opened - define the constraints there and press "
-                   "'Send to ORCA Workbench'.")
+                   "'{}'.".format(molom_link.SEND_BUTTON_LABEL))
 
     def _poll():
         spec = molom_link.read_spec(target)
@@ -2109,7 +2109,7 @@ class OpenXyzDialog(tk.Toplevel):
         self._parent = parent
         self._xyz_path = xyz_path
 
-        msg = ("Avogadro isn't available on the machine running ORCA Workbench, so the app "
+        msg = ("Avogadro isn't available on the machine running Orcastrator, so the app "
                "can't open it for you (this is normal when running on the Lido gateway — "
                "your Avogadro is on your Windows PC).\n\n"
                "Options: open the path below from MobaXterm's file browser (it downloads the "
@@ -2173,7 +2173,7 @@ class AvogadroPathDialog(tk.Toplevel):
         self.resizable(False, False)
 
         msg = ("Set this ONLY if Avogadro is installed on the same machine the app is "
-               "running on. If you run ORCA Workbench on the Lido gateway via MobaXterm, your "
+               "running on. If you run Orcastrator on the Lido gateway via MobaXterm, your "
                "Avogadro is on your Windows PC and the app can't reach it from the cluster — "
                "use MobaXterm's file browser to open .xyz files instead (Cancel this).\n\n"
                "If you DO have Avogadro here (a local Windows run, or an Avogadro module on "

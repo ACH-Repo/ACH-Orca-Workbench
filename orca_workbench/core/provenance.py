@@ -15,19 +15,35 @@ so reconstructed recipe templates never swallow (and then re-emit) provenance.
 
 Format is human-readable AND machine round-trippable:
 
-    # >>> ORCA Workbench provenance (auto-generated) >>>
+    # >>> Orcastrator provenance (auto-generated) >>>
     # OWB molecule: 2-F-imidazole
     # OWB charge: 0
     # ...
-    # <<< ORCA Workbench provenance <<<
+    # <<< Orcastrator provenance <<<
+
+Inputs built before the rename (<= 1.6.0) carry "ORCA Workbench" in the two
+marker lines; those are still recognised (LEGACY_*_MARKERS), so an old run
+directory is parsed and stripped exactly as before. The `# OWB ` field tag is
+kept as it was: it is what every existing input file holds, and it is a tag,
+not the app's name.
 """
 
 import datetime
 
 
-BEGIN_MARKER = "# >>> ORCA Workbench provenance (auto-generated) >>>"
-END_MARKER = "# <<< ORCA Workbench provenance <<<"
+BEGIN_MARKER = "# >>> Orcastrator provenance (auto-generated) >>>"
+END_MARKER = "# <<< Orcastrator provenance <<<"
+# Written by ORCA Workbench <= 1.6.0; read, never written.
+LEGACY_BEGIN_MARKERS = ("# >>> ORCA Workbench provenance (auto-generated) >>>",)
+LEGACY_END_MARKERS = ("# <<< ORCA Workbench provenance <<<",)
+_BEGIN_MARKERS = (BEGIN_MARKER,) + LEGACY_BEGIN_MARKERS
+_END_MARKERS = (END_MARKER,) + LEGACY_END_MARKERS
 _PREFIX = "# OWB "
+
+
+def _has_block(inp_text):
+    # type: (str) -> bool
+    return any(m in inp_text for m in _BEGIN_MARKERS)
 
 # Emission order. Keys flagged optional are omitted when empty/None; the rest are
 # always written (so a reader can rely on them being present).
@@ -77,7 +93,7 @@ def format_block(info, created=None):
             continue
         lines.append("{}{}: {}".format(_PREFIX, key, _clean("" if val is None else val)))
     stamp = created or datetime.datetime.now().isoformat(timespec="seconds")
-    lines.append("{}created: {}  tool: orca-workbench {}".format(
+    lines.append("{}created: {}  tool: Orcastrator {}".format(
         _PREFIX, stamp, _tool_version()))
     lines.append(END_MARKER)
     return "\n".join(lines) + "\n\n"
@@ -88,16 +104,16 @@ def parse_block(inp_text):
     """Parse a provenance block back into a dict, or None if there isn't one.
     `charge`/`mult` are coerced to int when possible; other values stay strings.
     The `created:` summary line is not parsed into fields (it's informational)."""
-    if BEGIN_MARKER not in inp_text:
+    if not _has_block(inp_text):
         return None
     out = {}
     in_block = False
     for raw in inp_text.split("\n"):
         line = raw.rstrip("\r").strip()
-        if line == BEGIN_MARKER:
+        if line in _BEGIN_MARKERS:
             in_block = True
             continue
-        if line == END_MARKER:
+        if line in _END_MARKERS:
             break
         if not in_block or not line.startswith(_PREFIX):
             continue
@@ -123,16 +139,16 @@ def strip_block(inp_text):
     """Remove the provenance block (markers inclusive) plus one trailing blank
     line, leaving everything else (incl. the recipe's own `#` comments) intact.
     Returns the text unchanged if there's no block."""
-    if BEGIN_MARKER not in inp_text:
+    if not _has_block(inp_text):
         return inp_text
     lines = inp_text.split("\n")
     out = []
     i = 0
     n = len(lines)
     while i < n:
-        if lines[i].rstrip("\r").strip() == BEGIN_MARKER:
+        if lines[i].rstrip("\r").strip() in _BEGIN_MARKERS:
             i += 1
-            while i < n and lines[i].rstrip("\r").strip() != END_MARKER:
+            while i < n and lines[i].rstrip("\r").strip() not in _END_MARKERS:
                 i += 1
             i += 1  # consume the end marker
             if i < n and lines[i].strip() == "":

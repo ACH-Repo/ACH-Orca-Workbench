@@ -1,4 +1,7 @@
-# ORCA Workbench
+# Orcastrator
+
+*Formerly ORCA Workbench. Projects are saved as `.orcast` files; older `.json`
+projects still open. The command is still `orca-workbench`.*
 
 A graphical **workbench** for building, launching, and monitoring
 [ORCA](https://www.faccts.de/orca/) quantum-chemistry calculations on a SLURM
@@ -6,7 +9,7 @@ cluster — from a SMILES string, to a submitted job, to a plotted IR/NMR
 spectrum, without leaving the window. It drives ORCA and SLURM and visualises
 their output; it doesn't do the chemistry itself.
 
-![ORCA Workbench](screenshot.png)
+![Orcastrator](screenshot.png)
 
 ## What it does
 

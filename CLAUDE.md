@@ -1,4 +1,4 @@
-# ORCA Workbench — context for Claude (read this first)
+# Orcastrator (formerly ORCA Workbench) — context for Claude (read this first)
 
 If you're an AI assistant picking up work on this repo: **read this whole file
 first**, then you're oriented. It's the durable memory of *why* things are the
@@ -6,6 +6,13 @@ way they are. Keep it updated when you finish meaningful work.
 
 > Maintainer: Christian Nelle (AG Henke, TU Dortmund). PyPI package: `orca-workbench`.
 > Repo: `ACH-Repo/ACH-Orca-Workbench`. License MIT.
+>
+> **Name: Orcastrator** since 1.7.0 (2026-12-11; the pun is intended). It was
+> "ORCA Workbench" (and before that "ORCA Studio"), and older entries below say
+> ORCA Workbench / OWB: same app. Only the name a person reads changed; the
+> import package `orca_workbench`, the command `orca-workbench`, the PyPI
+> distribution, the per-user config `~/.orca_workbench.json` and the
+> `ORCA_WORKBENCH_*` environment variables keep the old name (see Open work).
 
 ## What this is
 A **Tkinter desktop GUI** for building, submitting, monitoring, and analysing
@@ -65,7 +72,16 @@ off the core path and gracefully degradable.
 - **No SSH/SFTP/paramiko/credentials in any Windows-side code.** The app runs on
   the cluster; that's where it calls SLURM. Develop locally, ship via WinSCP.
 - App-level settings live in `core/config.py` (`~/.orca_workbench.json`),
-  project state in `core/project.py` (a project.json with **relative** paths).
+  project state in `core/project.py`: a **`<name>.orcast`** file (plain JSON,
+  **relative** paths). Projects saved up to 1.6.0 are `<name>.json` and must keep
+  opening, saving, running (`--execute_project`) and archiving. Recipes, reports,
+  skins and the config stay `.json`.
+- **Never hard-code the app's name or the project extension.** The display name
+  is `orca_workbench.APP_NAME` (`FORMER_NAME` for "formerly ..." notes); every
+  project-file name is in `core/project.py` (`PROJECT_EXT`, `LEGACY_PROJECT_EXT`,
+  `TEMPSAVE_NAME`, `with_project_ext`, `project_filetypes`, `is_tempsave_path`,
+  `find_tempsave`). The one deliberate exception is
+  `molom_link.SEND_BUTTON_LABEL`, which must read what MoloM's button reads.
 
 ## Recently built (all merged to `main` unless noted)
 - **Job discovery/import + submit throttle** — Detect jobs / Import calcs
@@ -905,7 +921,56 @@ off the core path and gracefully degradable.
   transform, clamped to the view) — in the spectrum base AND the progress window, which
   also got wheel y-zoom about the cursor (log-aware on the gradient panel).
 
+- **Renamed to Orcastrator; projects are `.orcast` files** (branch
+  `orcastrator-rename`, v1.7.0, 2026-12-11) — Christian's permanent name, and a
+  save-file extension of its own (`.owb` is Origin's). (a) **Name**: every place a
+  person reads the name now says Orcastrator (window title, About - which also
+  says "formerly ORCA Workbench" - help/usage text, dialogs, `submit_all.sh`
+  header, diagnostics log, Styles preview, README, `docs/`, `mkdocs.yml`, the
+  internship sheets). The name is ONE constant, `orca_workbench.APP_NAME`. The
+  `.inp` provenance markers now say "Orcastrator provenance"; the old "ORCA
+  Workbench provenance" markers are still parsed and stripped
+  (`provenance.LEGACY_*_MARKERS`), so old run dirs re-import as before. The
+  `# OWB key:` field tag is unchanged (it is in every existing input). (b)
+  **`.orcast`**: content unchanged (same JSON). `core/project.py` owns every name:
+  Open lists `*.orcast *.json`, Save as offers only `.orcast` (`defaultextension`
+  plus `with_project_ext`, which also covers "run.v2" -> "run.v2.orcast" and asks
+  before replacing a file the dialog never saw), and for an opened legacy `.json`
+  it pre-fills `<stem>.orcast` in the same folder, so converting is one Enter;
+  the old `.json` is left alone and Save keeps writing the file it came from. The
+  autosave is `tempsave.orcast`; a `tempsave.json` left by 1.6 is offered for
+  resuming and then carried on under the new name (declining replaces it).
+  `--execute_project`/`--archive_export` never cared about the suffix (they
+  load whatever path they get, save back to it, and name the archive
+  `<stem>_export.<fmt>`); their help/error text now says `.orcast`. The five
+  `examples/gateway_tests` projects were renamed to `.orcast`. Tests
+  `tests/test_project_ext.py` (both suffixes through save/load, the headless run
+  and the archive; tempsave lookup; both provenance markers). Smoke-tested the
+  real window on Windows: legacy tempsave resume/decline, Save as, legacy open.
+  487 tests.
+
 ## Open work / TODO
+- **Rename to Orcastrator: the package, command and PyPI name are still
+  undecided** (2026-12-11, branch `orcastrator-rename`, v1.7.0). Only the name a
+  person reads changed. Options put to Christian: (a) keep `orca_workbench` /
+  `orca-workbench` and add an `orcastrator` console entry point; (b) rename all
+  three. Facts for the decision: **`orcastrator` is TAKEN on PyPI** by an
+  unrelated, active ORCA high-throughput pipeline tool (v3.4.2, Nov 2025) whose
+  command is also `orcastrator` and whose config is `~/.orcastrator_config` - so
+  the distribution cannot be `orcastrator`, and an `orcastrator` command would
+  collide with that tool's if both were installed in one environment. A rename of
+  the import package also turns MoloM's cross-check tests into silent SKIPS
+  (its `tests/conftest.py` looks for an `orca_workbench` folder in
+  `ACH-Orca-Workbench`) unless MoloM is updated in the same breath. If the config
+  file is ever renamed, read `~/.orca_workbench.json` when the new one is missing
+  (the same pattern `config._legacy_config_path` already uses for
+  `~/.orca_studio.json`).
+- **MoloM still says "ORCA Workbench"** - its `docs/ORCA_WORKBENCH.md`, its
+  help text and its **"Send to ORCA Workbench"** button. This app quotes that
+  button label in two places through `molom_link.SEND_BUTTON_LABEL`; change that
+  one line when MoloM's button changes. The environment-variable protocol
+  (`MOLOM_ROUNDTRIP_FILE`, `MOLOM_GEOMSPEC_FILE`) is NOT part of the rename and
+  must not change.
 - **PRE-OPTIMISED RELAXED SCAN FROM MoloM -> N SEPARATE ORCA JOBS.** Christian,
   2026-09-09: "If I do a relaxed Scan in ORCA, doesn't it make sense to do a
   relaxed, preoptimized scan in MoloM and then do separate calculations on the

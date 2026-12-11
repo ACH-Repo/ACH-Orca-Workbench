@@ -5,7 +5,7 @@
 | **Level**            | A — Foundations (undergraduate)                                                                                                        |
 | **Est. effort**      | Half a day                                                                                                                            |
 | **Prerequisites**    | A1 (the potential energy surface, method vs. basis). Lewis structures and VSEPR from general chemistry. No prior geometry-optimization experience assumed. |
-| **Software**         | ORCA (through ORCA Workbench). Every level is given below as an explicit ORCA keyword line.                                            |
+| **Software**         | ORCA (through Orcastrator). Every level is given below as an explicit ORCA keyword line.                                            |
 | **You will produce** | A table of optimized bond lengths and angles vs. experiment, across basis sets, for a curated set of molecules                        |
 
 > This script says *what* to compute and *what* to report. Working out how to make
@@ -191,8 +191,8 @@ reference.
 
 ### 2.3 Reading the geometry out
 
-After an optimization ORCA writes the final structure (and Workbench stores the optimized
-`.xyz`). Read the bond lengths and angles from that optimized geometry — in Workbench,
+After an optimization ORCA writes the final structure (and Orcastrator stores the optimized
+`.xyz`). Read the bond lengths and angles from that optimized geometry — in Orcastrator,
 open the finished job's optimized structure, or read the `CARTESIAN COORDINATES` /
 `Redundant Internal Coordinates` block near the end of the `.out`. Collect **experimental
 reference geometries** (NIST CCCBDB or a spectroscopy table) for the comparison.

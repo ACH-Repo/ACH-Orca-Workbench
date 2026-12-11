@@ -2,10 +2,10 @@
 run/submit every calc, with no GUI.
 
 The workflow: design everything locally in the GUI (add molecules, build recipes,
-wire a Workflow — or add calcs by hand), then copy the `project.json` + the
+wire a Workflow — or add calcs by hand), then copy the `project.orcast` + the
 `XYZ_INI/` folder to the cluster and run:
 
-    orca-workbench --execute_project project.json
+    orca-workbench --execute_project project.orcast
 
 First the project's Workflow graph is **expanded** (like the GUI's Generate):
 Transform/Combine nodes materialise their derived geometries into `TRANSFORM/`
@@ -40,7 +40,7 @@ from orca_workbench.core.coords import read_xyz
 from orca_workbench.core.project import load_project
 
 # The packaged default recipe folder + the portable sentinel a project stores
-# for it (mirrors ui/app.py so a project.json is resolved identically headlessly).
+# for it (mirrors ui/app.py so a project.orcast is resolved identically headlessly).
 _DEFAULT_RECIPE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                    "data", "recipes")
 _BUILTIN_SENTINEL = "<builtin>"
@@ -460,7 +460,7 @@ class ProjectRunner(object):
 
 
 def execute_project_file(path, force=None, log=None, save=True, expand=True, confirm=None):
-    """Top-level entry: load a project.json, generate missing geometries, expand
+    """Top-level entry: load a project.orcast, generate missing geometries, expand
     its Workflow, and build+run/submit it. `expand` False runs only the
     already-generated planned calcs. `confirm(calcs, mode)` gates execution after
     the plan is listed (used for `--confirm`). Returns a one-line status string

@@ -5,7 +5,7 @@
 | **Level**            | A — Foundations (undergraduate), with a graduate-level twist at the end                                                                   |
 | **Est. effort**      | Half to a full day                                                                                                                        |
 | **Prerequisites**    | A1 (method vs. basis) and A2 (the PES, minima). The harmonic oscillator and the idea of a bond as a spring. No prior scan experience assumed. |
-| **Software**         | ORCA (through ORCA Workbench). Every level and every scan is given below as an explicit ORCA input.                                       |
+| **Software**         | ORCA (through Orcastrator). Every level and every scan is given below as an explicit ORCA input.                                       |
 | **You will produce** | A plotted potential energy curve, extracted spectroscopic constants, and a comparison of restricted vs. unrestricted dissociation        |
 
 > This script says *what* to compute and *what* to report. Working out how to make
@@ -205,7 +205,7 @@ end end
 
 - `B 0 1 = start, stop, N` scans the **b**ond between atoms 0 and 1 (0-based indices)
   over `N` points; ORCA prints the resulting energy surface and writes a
-  `.relaxscanact.dat` that Workbench's scan-plot tool reads.
+  `.relaxscanact.dat` that Orcastrator's scan-plot tool reads.
 - The `Rotate {a,b,angle,op1,op2}` block breaks the guess symmetry. A **small** angle
   (~20–45°) relaxes into the broken-symmetry ground state; a 90° swap overshoots onto a
   higher excited configuration, so keep it small. Verify it worked by checking that

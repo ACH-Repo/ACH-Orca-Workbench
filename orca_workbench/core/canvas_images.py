@@ -191,7 +191,7 @@ def clipboard_image_bytes(clipboard_text=None):
 def store_image(project_root, data, subdir=IMAGE_DIR):
     # type: (str, bytes, str) -> str
     """Write `data` into the project as `WORKFLOW_IMG/img_<sha1>.png` and return
-    the PROJECT-RELATIVE path (forward slashes, so project.json stays portable).
+    the PROJECT-RELATIVE path (forward slashes, so project.orcast stays portable).
 
     Content-addressed: pasting the same picture twice reuses one file instead of
     growing the project, and an image referenced by a node can never be silently

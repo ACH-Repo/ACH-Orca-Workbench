@@ -1,4 +1,4 @@
-"""Main application window for ORCA Workbench.
+"""Main application window for Orcastrator.
 
 Holds the current Project object and the recipe library, owns the four tabs,
 and provides File menu operations (New / Open / Save / Save As) plus a status
@@ -12,14 +12,17 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import List, Optional
 
-from orca_workbench import __version__
+from orca_workbench import APP_NAME, FORMER_NAME, __version__
 from orca_workbench.core import config as config_mod
 from orca_workbench.core import diagnostics as diag
 from orca_workbench.core import features
 from orca_workbench.core import theme as theme_mod
 from orca_workbench.core import inputs as inputs_mod
 from orca_workbench.core.inputs import Recipe
-from orca_workbench.core.project import Project, load_project, save_project
+from orca_workbench.core.project import (
+    LEGACY_PROJECT_EXT, PROJECT_EXT, TEMPSAVE_NAME, Project, find_tempsave,
+    is_legacy_project_path, is_tempsave_path, load_project, project_filetypes,
+    save_project, with_project_ext)
 from orca_workbench.ui import extprog
 from orca_workbench.ui import tooltip as tooltip_mod
 from orca_workbench.ui.modal import make_modal
@@ -36,13 +39,14 @@ DEFAULT_RECIPE_DIR = os.path.join(
 # Portable stand-in for the packaged default recipe folder inside a project's
 # recipe_dirs list. Its absolute path is machine-specific (it lives inside the
 # installed package), so we persist this sentinel instead and resolve it to
-# DEFAULT_RECIPE_DIR at load time — keeping project.json shareable.
+# DEFAULT_RECIPE_DIR at load time — keeping the project file shareable.
 DEFAULT_RECIPE_SENTINEL = "<builtin>"
 
 # Auto-created scratch project for a session started without a project file, so
 # unsaved work (and a freshly imported orphan project) is never lost to a crash
 # or an accidental close. Lives in the launch directory; superseded by Save As.
-TEMPSAVE_NAME = "tempsave.json"
+# Its name (TEMPSAVE_NAME, "tempsave.orcast") and the legacy "tempsave.json" are
+# defined in core/project.py.
 
 
 def _maximize(root):
@@ -71,7 +75,7 @@ class App(object):
         # type: (tk.Tk, Optional[str]) -> None
         self.root = root
         diag.attach_root(root)
-        root.title("ORCA Workbench")
+        root.title(APP_NAME)
         root.geometry("1100x720")          # fallback size if maximising fails
         _maximize(root)
 
@@ -133,16 +137,21 @@ class App(object):
 
     def _init_tempsave(self):
         """No project file was opened: bind the session to an autosaving
-        tempsave.json in the launch dir so unsaved work survives a crash/close.
-        If one already exists (a prior unsaved session), offer to resume it."""
+        tempsave.orcast in the launch dir so unsaved work survives a crash/close.
+        If one already exists (a prior unsaved session, or the tempsave.json an
+        ORCA Workbench <= 1.6 session left), offer to resume it."""
         path = os.path.abspath(os.path.join(os.getcwd(), TEMPSAVE_NAME))
-        if os.path.isfile(path):
+        found = find_tempsave(os.getcwd())
+        if found:
             if messagebox.askyesno(
                     "Resume previous session?",
                     "An unsaved session was found in this folder:\n{}\n\n"
                     "Resume it?\n\n(No = start a new project; this file will be "
-                    "overwritten.)".format(path)):
-                self._open_project_path(path)
+                    "replaced.)".format(found)):
+                self._open_project_path(found)
+                if found != path and self.project.path and \
+                        os.path.abspath(self.project.path) == found:
+                    self._adopt_tempsave(found, path)
                 return
         self.project = Project(path=path)
         try:
@@ -150,10 +159,36 @@ class App(object):
         except Exception as e:
             self.set_status("Could not create {}: {}".format(TEMPSAVE_NAME, e))
             return
+        if found and found != path:
+            self._remove_quietly(found)   # the legacy scratch file the user declined
         self.refresh_all_tabs()
         self.mark_clean()
         self.set_status("Autosaving to {} - use File > Save As for a permanent "
                         "project.".format(TEMPSAVE_NAME))
+
+    def _adopt_tempsave(self, old, new):
+        # type: (str, str) -> None
+        """A resumed legacy scratch file (tempsave.json) carries on as
+        tempsave.orcast: write it under the new name, then drop the old one,
+        so the next launch finds one scratch file, not two."""
+        try:
+            save_project(self.project, new)
+        except Exception as e:
+            self.set_status("Resumed {}, but could not move it to {}: {}".format(
+                os.path.basename(old), TEMPSAVE_NAME, e))
+            return
+        self._remove_quietly(old)
+        self._update_title()
+        self.set_status("Resumed the unsaved session (now autosaving to {}).".format(
+            TEMPSAVE_NAME))
+
+    @staticmethod
+    def _remove_quietly(path):
+        # type: (str) -> None
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
     def _build_menu(self):
         menubar = tk.Menu(self.root)
@@ -687,7 +722,7 @@ class App(object):
         name = os.path.abspath(self.project.path) if self.project.path else "(unsaved project)"
         star = "*" if self._dirty else ""
         mode = "  [simple mode]" if features.is_simple() else ""
-        self.root.title("ORCA Workbench {} - {}{}{}".format(__version__, name, star, mode))
+        self.root.title("{} {} - {}{}{}".format(APP_NAME, __version__, name, star, mode))
 
     def set_status(self, msg):
         # type: (str) -> None
@@ -759,7 +794,7 @@ class App(object):
             return
         path = filedialog.askopenfilename(
             title="Open project",
-            filetypes=[("Project JSON", "*.json"), ("All files", "*.*")],
+            filetypes=project_filetypes(),
         )
         if not path:
             return
@@ -799,7 +834,11 @@ class App(object):
             except Exception:
                 pass
         self.mark_clean()
-        self.set_status("Opened {}".format(path))
+        if is_legacy_project_path(path) and not is_tempsave_path(path):
+            self.set_status("Opened {} - an older {} project; File > Save as... stores "
+                            "it as {}.".format(path, LEGACY_PROJECT_EXT, PROJECT_EXT))
+        else:
+            self.set_status("Opened {}".format(path))
 
     def on_help_nodegraph(self):
         """Scrollable help for the node-graph editor (the on-canvas line is terse)."""
@@ -926,9 +965,10 @@ class App(object):
 
     def _on_tempsave(self):
         # type: () -> bool
-        """True if the project only lives in the scratch autosave (tempsave.json), not
-        a project the user has ever named. Such 'saves' are clobbered by the next New."""
-        return bool(self.project.path) and os.path.basename(self.project.path) == TEMPSAVE_NAME
+        """True if the project only lives in the scratch autosave (tempsave.orcast, or
+        a legacy tempsave.json), not a project the user has ever named. Such 'saves'
+        are clobbered by the next New."""
+        return is_tempsave_path(self.project.path)
 
     def on_save(self):
         # A project that only lives in the scratch tempsave has never been given a real
@@ -948,33 +988,46 @@ class App(object):
 
     def on_save_as(self):
         prev = self.project.path
-        path = filedialog.asksaveasfilename(
+        where = {}
+        if prev and not is_tempsave_path(prev):
+            # Offer the same folder and name with the .orcast extension, so an
+            # opened legacy .json project converts with one Enter.
+            where = {"initialdir": os.path.dirname(os.path.abspath(prev)),
+                     "initialfile": os.path.splitext(os.path.basename(prev))[0] + PROJECT_EXT}
+        chosen = filedialog.asksaveasfilename(
             title="Save project as",
-            defaultextension=".json",
-            filetypes=[("Project JSON", "*.json")],
-        )
-        if not path:
+            defaultextension=PROJECT_EXT,
+            filetypes=project_filetypes(for_save=True),
+            **where)
+        if not chosen:
+            return False
+        # Tk adds the default extension only when the typed name has none; a name
+        # like "run.v2" would otherwise be saved without one.
+        path = with_project_ext(chosen)
+        if path != chosen and os.path.exists(path) and not messagebox.askyesno(
+                "Replace file?", "{} already exists.\n\nReplace it?".format(path)):
             return False
         try:
             save_project(self.project, path)
         except Exception as e:
             messagebox.showerror("Save failed", str(e))
             return False
-        # If we were autosaving to a tempsave.json, it's now superseded — remove it
+        # If we were autosaving to a scratch tempsave, it's now superseded — remove it
         # so it doesn't linger and re-prompt on the next launch in this folder.
-        if (prev and os.path.basename(prev) == TEMPSAVE_NAME
+        if (is_tempsave_path(prev)
                 and os.path.abspath(prev) != os.path.abspath(path)):
-            try:
-                os.remove(prev)
-            except OSError:
-                pass
+            self._remove_quietly(prev)
         self.mark_clean()
-        self.set_status("Saved {}".format(path))
+        note = ""
+        if (is_legacy_project_path(prev) and not is_tempsave_path(prev)
+                and not is_legacy_project_path(path)):
+            note = " (the old {} is left as it was)".format(os.path.basename(prev))
+        self.set_status("Saved {}{}".format(path, note))
         return True
 
     def on_archive_export(self):
         """Bundle the whole project (+ generated figures) into one tar/zip."""
-        # Persist first so the archive captures the current state (project.json +
+        # Persist first so the archive captures the current state (project.orcast +
         # its folders on disk are what get packed).
         if self._dirty and self.project.path:
             self.on_save()
@@ -1013,11 +1066,13 @@ class App(object):
 
     def on_about(self):
         messagebox.showinfo(
-            "About ORCA Workbench",
-            "ORCA Workbench {}\n\n"
+            "About {}".format(APP_NAME),
+            "{} {}\n(formerly {})\n\n"
             "Composer for ORCA quantum chemistry calculations on SLURM.\n"
-            "Run on the Lido login node, accessed via MobaXterm X-forwarding."
-            .format(__version__),
+            "Runs on the cluster login node (shown over ThinLinc or X-forwarding),\n"
+            "or on a PC with a local ORCA.\n\n"
+            "Projects are saved as {} files; older {} projects still open."
+            .format(APP_NAME, __version__, FORMER_NAME, PROJECT_EXT, LEGACY_PROJECT_EXT),
         )
 
     def on_diagnose(self):

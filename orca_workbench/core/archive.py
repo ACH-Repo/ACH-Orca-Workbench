@@ -1,4 +1,4 @@
-"""Archive Export — bundle a whole project (project.json + its run tree +
+"""Archive Export — bundle a whole project (project.orcast + its run tree +
 generated figures) into one portable tar/zip, from the GUI or headlessly.
 
 Two independent pieces, kept pure (no Tkinter) so they unit-test and run on the
@@ -7,7 +7,7 @@ gateway without a display:
   * `collect_results` walks a project's finished calculations and returns a plain
     list of result records (molecule, calctype, SMILES, the .out path) — the shared
     input for both the figure generator (core/figures) and any reporting.
-  * `create_archive` packs a set of top-level members (project.json, calcs/,
+  * `create_archive` packs a set of top-level members (project.orcast, calcs/,
     XYZ_INI/, TRANSFORM/, FIGS_EXPORT/, …) into a tarball or zip. `.tar.gz/.tar/
     .zip/.tar.bz2/.tar.xz` use the Python standard library (always available, no
     external tool). A format stdlib can't write (`.7z`, `.rar`) — or an explicit
@@ -26,8 +26,8 @@ from orca_workbench.core import slurm_runtime as _slurm_runtime
 
 
 # Top-level project members packed by default, in this order. Only those that
-# exist under the project root are included; a project.json basename is added
-# separately (it may be named anything).
+# exist under the project root are included; the project file's basename is
+# added separately (it may be named anything: <name>.orcast, or a legacy .json).
 DEFAULT_MEMBER_DIRS = ["calcs", "XYZ_INI", "TRANSFORM", "ZPVA", "FIGS_EXPORT"]
 
 # Archive formats the Python standard library can write directly (no external
@@ -296,7 +296,7 @@ def archive_project_file(path, out=None, fmt="tar.gz", include_figures=True,
                          external_tool=None, keep_heavy=False, compresslevel=6,
                          log=None):
     # type: (...) -> str
-    """Headless entry (the `--archive_export` CLI): load a project.json, build the
+    """Headless entry (the `--archive_export` CLI): load a project.orcast, build the
     figures + archive it. Recipes are loaded exactly like project_runner (so
     calctypes resolve identically). By default the big regenerable ORCA files
     (.gbw, scratch) are excluded for a smaller/faster archive; `keep_heavy=True`

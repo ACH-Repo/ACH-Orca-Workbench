@@ -2,13 +2,15 @@
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
-# NOTE: distribution, import package, and command are all "orca-workbench" /
-# `orca_workbench`. (The plain "orca-studio" name was already taken on PyPI by an
-# unrelated ORCA output-parsing package — unrelated to this project.)
+# NOTE: the app is called Orcastrator since 1.7.0 (it was ORCA Workbench), but
+# distribution, import package, and command are still "orca-workbench" /
+# `orca_workbench`. "orcastrator" itself is taken on PyPI by an unrelated ORCA
+# pipeline tool (with an `orcastrator` command), just as the earlier name
+# "orca-studio" was taken by an unrelated ORCA output-parsing package.
 [project]
 name = "orca-workbench"
-version = "1.6.0"
-description = "Desktop GUI for building, launching, monitoring, and analysing ORCA quantum-chemistry calculations on SLURM clusters"
+version = "1.7.0"
+description = "Orcastrator (formerly ORCA Workbench): desktop GUI for building, launching, monitoring, and analysing ORCA quantum-chemistry calculations on SLURM clusters"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { file = "LICENSE" }

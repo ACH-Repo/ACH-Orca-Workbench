@@ -178,7 +178,7 @@ class WorkflowTab(ttk.Frame):
         tip(b_unatt, "Cluster only. Submit the whole pipeline as a SLURM dependency chain: each "
                      "step is held until the job it needs finishes, and a Condition becomes a "
                      "check inside the job. SLURM then runs everything on its own — you can close "
-                     "ORCA Workbench and MobaXterm. Use this for long pipelines you don't want to "
+                     "Orcastrator and MobaXterm. Use this for long pipelines you don't want to "
                      "babysit. (Selection scoping works the same as Run pipeline.)")
         tip(b_gen, "Expand the pipeline into planned calculations (with geometry parent-links and "
                    "conditional gates) and jump to the Calculations tab — but don't launch them. "

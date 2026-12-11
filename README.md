@@ -1,17 +1,21 @@
-# ORCA Workbench
+# Orcastrator
+
+*Formerly **ORCA Workbench** (renamed in 1.7.0). The command (`orca-workbench`),
+the Python package (`orca_workbench`) and the PyPI name are unchanged; projects
+are now saved as **`.orcast`** files, and older `.json` projects still open.*
 
 A graphical **workbench** (front-end) for building, launching, and monitoring [ORCA](https://www.faccts.de/orca/) quantum-chemistry calculations on a SLURM cluster — from a SMILES string to a submitted job to a plotted IR/NMR spectrum, without leaving the window. It doesn't do the chemistry itself; it drives ORCA and SLURM and visualises their output.
 
 <!-- TODO: add a screenshot of the running app as the first visual.
      Suggested: the Calculations tab mid-run, or the Molecules tab showing a
      structure. Save it as docs/screenshot.png and it will render below. -->
-![ORCA Workbench](docs/screenshot.png)
+![Orcastrator](docs/screenshot.png)
 
 ---
 
 ## TL;DR
 
-ORCA Workbench turns the usual "write an input file, scp it, sbatch it, squeue it, scp the output back, parse it" loop into a tabbed GUI:
+Orcastrator turns the usual "write an input file, scp it, sbatch it, squeue it, scp the output back, parse it" loop into a tabbed GUI:
 
 - **Draw molecules** from SMILES (RDKit → OpenBabel fallback) or import `.xyz`.
 - **Define theory levels** once as reusable recipes (method + basis + variant).
@@ -97,8 +101,16 @@ Reports whether RDKit / OpenBabel can generate coordinates on this machine — r
 Open a saved project straight away:
 
 ```bash
-orca-workbench myproject.json
+orca-workbench myproject.orcast
 ```
+
+**Project files.** A project is saved as `<name>.orcast` (plain JSON inside, with
+paths relative to the project folder). Projects saved by ORCA Workbench 1.6 or
+older are `<name>.json`: they open, run and archive exactly as before, and keep
+that name until you use **File > Save as...**, which offers `<name>.orcast` in the
+same folder and leaves the old `.json` untouched. Recipes, reports and settings
+stay `.json`. The headless `--execute_project` and `--archive_export` commands (see
+`orca-workbench --help`) take either kind.
 
 ### Updating
 
@@ -165,7 +177,7 @@ Each node is a step; **green ports carry a geometry, orange ports carry results*
 ### Running it
 
 - **Run pipeline** expands the graph across your molecules and runs it live: each step builds and launches as soon as its input geometry is ready, conditions are evaluated the moment their feeding job finishes, and nodes recolour by state and show a live **progress caption** (e.g. *running 2/3 → done 3/3*). Colours: grey = waiting, blue = running, green = done, red = error, purple = skipped, orange = interrupted. It works the same on the cluster (`sbatch`) and on a PC (local ORCA). *The app drives this, so it must stay open while the pipeline advances* — for long runs use **Submit unattended** instead.
-- **▶▶ Submit unattended** (cluster only) hands the whole pipeline to **SLURM as a dependency chain**, so it runs with no GUI: each step is submitted with `--dependency=afterok:<job>` on the job whose geometry it needs, derived geometries are read at run time via ORCA's `* xyzfile` (so a step can be submitted before its parent has finished), and a **Condition** node becomes a small grep/awk **guard inside the job** that `exit 0`s (skipping the branch) if the test fails. Submit, then **close ORCA Workbench and MobaXterm** — SLURM runs the chain on its own. (Merged reports are written by the app, so reopen the project and use the Report tab once the jobs finish.)
+- **▶▶ Submit unattended** (cluster only) hands the whole pipeline to **SLURM as a dependency chain**, so it runs with no GUI: each step is submitted with `--dependency=afterok:<job>` on the job whose geometry it needs, derived geometries are read at run time via ORCA's `* xyzfile` (so a step can be submitted before its parent has finished), and a **Condition** node becomes a small grep/awk **guard inside the job** that `exit 0`s (skipping the branch) if the test fails. Submit, then **close Orcastrator and MobaXterm** — SLURM runs the chain on its own. (Merged reports are written by the app, so reopen the project and use the Report tab once the jobs finish.)
 - **Run just one pipeline.** With several independent networks on the canvas, **select any node** in one (or box-select it) before clicking Run pipeline / Submit unattended, and only that network runs. With nothing selected, all networks run.
 - **Generate only** creates the planned calculations and jumps to the Calculations tab without launching, in case you want to review or edit them first.
 - **Inspect from the graph.** Select a finished calc node and the **Node settings** panel lists its results with one-click launchers — IR / NMR spectrum, the live progress plot, the optimised structure in your 3D viewer, and the raw `.out`.
@@ -220,7 +232,7 @@ ACH-Orca-Workbench/
 │   │   ├── spectra.py        # line-broadening math (no numpy needed)
 │   │   ├── local_runner.py   # serial local-ORCA job queue (PC mode)
 │   │   ├── workflow.py       # node-graph pipeline model + conditional expansion
-│   │   ├── project.py        # project.json model (molecules, planned calcs)
+│   │   ├── project.py        # project file model (<name>.orcast: molecules, planned calcs)
 │   │   └── config.py         # per-user config (~/.orca_workbench.json)
 │   ├── ui/                   # Tkinter widgets, one module per tab + helpers
 │   └── data/
@@ -245,9 +257,9 @@ ACH-Orca-Workbench/
 
 ## Authorship and AI involvement
 
-This project was conceived and directed by **[@p3rAsperaAdAstra](https://github.com/p3rAsperaAdAstra)** (Christian Nelle). It grew out of his own collection of ORCA/SLURM automation scripts (coordinate generation, input distribution, job launching, and the SLURM template), which embody the workflow and the directory conventions ORCA Workbench is built around. Those scripts, the domain expertise, the design decisions, and the testing are his.
+This project was conceived and directed by **[@p3rAsperaAdAstra](https://github.com/p3rAsperaAdAstra)** (Christian Nelle). It grew out of his own collection of ORCA/SLURM automation scripts (coordinate generation, input distribution, job launching, and the SLURM template), which embody the workflow and the directory conventions Orcastrator is built around. Those scripts, the domain expertise, the design decisions, and the testing are his.
 
-The **ORCA Workbench application code was written by Claude (Anthropic's AI assistant) at the author's direction**, in May 2026, turning those scripts and the author's design choices into the tabbed GUI documented here. Output-parsing regexes and the workflow logic were validated against real ORCA 6.0.1 calculations during development.
+The **Orcastrator (formerly ORCA Workbench) application code was written by Claude (Anthropic's AI assistant) at the author's direction**, in May 2026, turning those scripts and the author's design choices into the tabbed GUI documented here. Output-parsing regexes and the workflow logic were validated against real ORCA 6.0.1 calculations during development.
 
 This note is included for transparency about what is human-authored versus AI-authored. Nothing here claims the AI did more or less than it did.
 

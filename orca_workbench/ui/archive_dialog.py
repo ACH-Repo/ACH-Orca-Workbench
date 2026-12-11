@@ -1,6 +1,6 @@
 """Archive Export dialog (File > Archive Export...).
 
-Bundles the whole project — project.json, the calcs/ run tree, XYZ_INI/,
+Bundles the whole project — project.orcast, the calcs/ run tree, XYZ_INI/,
 TRANSFORM/ (materialised geometries), and an optional freshly-generated
 FIGS_EXPORT/ folder of plots — into one tar/zip for hand-off or backup. The heavy
 lifting is pure (core/archive + core/figures); this is just the options form and a
@@ -34,7 +34,7 @@ class ArchiveExportDialog(tk.Toplevel):
 
         frm = ttk.Frame(self)
         frm.pack(fill=tk.BOTH, expand=True, padx=12, pady=10)
-        ttk.Label(frm, text="Bundle this project (project.json + calcs/ + XYZ_INI/ + "
+        ttk.Label(frm, text="Bundle this project (the project file + calcs/ + XYZ_INI/ + "
                   "TRANSFORM/ + optional FIGS_EXPORT/) into one archive.",
                   wraplength=440, justify=tk.LEFT).pack(anchor=tk.W, pady=(0, 8))
 
@@ -99,7 +99,7 @@ class ArchiveExportDialog(tk.Toplevel):
     def _need_save(self):
         messagebox.showinfo("Save first",
                             "Save the project (File > Save) before exporting — the archive "
-                            "bundles the project.json and its folders on disk.", parent=self)
+                            "bundles the project file and its folders on disk.", parent=self)
         self.destroy()
 
     def _sync_enabled(self):

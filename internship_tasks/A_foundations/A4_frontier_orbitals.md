@@ -5,7 +5,7 @@
 | **Level**            | A — Foundations (undergraduate)                                                                                              |
 | **Est. effort**      | Half a day                                                                                                                   |
 | **Prerequisites**    | A1 (method vs. basis). Molecular orbitals (LCAO), the particle-in-a-box, and conjugation from general/physical chemistry.   |
-| **Software**         | ORCA (through ORCA Workbench). Levels are given below as explicit ORCA keyword lines; orbital pictures come from Workbench's cube tool. |
+| **Software**         | ORCA (through Orcastrator). Levels are given below as explicit ORCA keyword lines; orbital pictures come from Orcastrator's cube tool. |
 | **You will produce** | HOMO–LUMO gaps across a conjugated series, a scaling plot, and HOMO/LUMO visualizations                                      |
 
 > This script says *what* to compute and *what* to report. Working out how to make
@@ -158,14 +158,14 @@ Keep the **method and basis fixed across the whole series** so the *trend* is me
 | 2. orbital energies (single point) | `! B3LYP def2-SVP` |
 | 3. functional-sensitivity check (one member) | `! PBE def2-SVP` vs. `! B3LYP def2-SVP` |
 
-**Reading and visualizing the orbitals in ORCA/Workbench:**
+**Reading and visualizing the orbitals in ORCA/Orcastrator:**
 
 - The single point prints an **`ORBITAL ENERGIES`** block in the `.out`. The **HOMO** is
   the last orbital with occupation `2.0000`; the **LUMO** is the first with `0.0000`.
   ORCA lists each energy in both hartree and **eV** — use the eV column directly.
 - The gap in eV converts to a predicted wavelength via $\lambda\,[\text{nm}] = 1239.84 /
   \Delta E\,[\text{eV}]$.
-- To **visualize** the HOMO and LUMO: the SCF writes a `.gbw` file; in Workbench,
+- To **visualize** the HOMO and LUMO: the SCF writes a `.gbw` file; in Orcastrator,
   right-click the finished job → **"Generate density/MO cube…"** → pick the MO index
   (the HOMO/LUMO numbers from the orbital list). This runs `orca_plot` and writes a
   Gaussian cube that opens in the external 3D viewer, where you can see the shape and

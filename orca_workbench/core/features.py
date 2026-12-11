@@ -1,6 +1,6 @@
 """Feature tiers — which features load at launch.
 
-One mechanism behind the three ideas we want for ORCA Workbench:
+One mechanism behind the three ideas we want for Orcastrator:
 
   * ``--simple`` / ``--gateway_mode``  -> load **CORE** only (fewest widgets;
     best over a high-latency X-forwarded link, e.g. a VPN connection).

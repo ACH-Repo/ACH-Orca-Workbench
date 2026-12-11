@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from orca_workbench.core import geomspec as G
+from orca_workbench.core.molom_link import SEND_BUTTON_LABEL
 from orca_workbench.ui.modal import fit_to_content, make_modal
 
 # combobox display -> coordinate-type letter
@@ -117,8 +118,8 @@ class GeomSpecDialog(tk.Toplevel):
             bar2.pack(side=tk.TOP, fill=tk.X, padx=4, pady=(2, 0))
             ttk.Button(bar2, text="Define in MoloM...",
                        command=self._launch_molom).pack(side=tk.LEFT)
-            ttk.Label(bar2, text="pick the atoms there and press 'Send to ORCA "
-                      "Workbench' - this dialog fills in",
+            ttk.Label(bar2, text="pick the atoms there and press '{}' - this "
+                      "dialog fills in".format(SEND_BUTTON_LABEL),
                       foreground="#888").pack(side=tk.LEFT, padx=6)
         cols = ("idx", "el", "x", "y", "z")
         tv = ttk.Treeview(frame, columns=cols, show="headings", height=min(7, max(3, len(self._atoms))))

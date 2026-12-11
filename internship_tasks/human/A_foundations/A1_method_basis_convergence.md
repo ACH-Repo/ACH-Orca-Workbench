@@ -5,7 +5,7 @@
 | **Level**            | A — Foundations (undergraduate)                                                                                                                              |
 | **Est. effort**      | Half a day of compute + analysis                                                                                                                             |
 | **Prerequisites**    | First-year quantum mechanics: you have met the Schrödinger equation and the idea of a wavefunction and an orbital. No prior computational chemistry assumed. |
-| **Software**         | ORCA (driven through ORCA Workbench). Every level of theory you need is given below as an explicit ORCA keyword line.                                        |
+| **Software**         | ORCA (driven through Orcastrator). Every level of theory you need is given below as an explicit ORCA keyword line.                                        |
 | **You will produce** | A table of a target property vs. level of theory, a convergence plot, and a value-vs-cost plot                                                               |
 
 > This script says *what* to compute and *what* to report. Working out how to make
@@ -308,7 +308,7 @@ geometries** for the whole grid:
    **`! B3LYP def2-TZVP Opt`** (D₃H, staggered minimum).
 2. **Eclipsed:** starting from the staggered structure, set the H–C–C–H torsion to
    $0^\circ$ and optimise with **that dihedral frozen** — a constrained optimisation.
-   In ORCA Workbench this is the Calc-tab right-click **"Geometry constraints /
+   In Orcastrator this is the Calc-tab right-click **"Geometry constraints /
    scan…"** (freeze the H–C–C–H dihedral at 0°); the underlying ORCA block is:
    
    ```
@@ -320,19 +320,19 @@ geometries** for the whole grid:
    ```
    
    *(Tip: read off the four atom indices from the Molecules-tab atom list. The `C` at
-   the end of the constraint line means "constrain"; indices are 0-based in Workbench's
+   the end of the constraint line means "constrain"; indices are 0-based in Orcastrator's
    dialog.)*
 
 Then run **single-point** energies of every grid cell below on these two frozen
 geometries. (You may also obtain the barrier directly with a **relaxed dihedral
-scan** from 60°→0° — Workbench's scan tool plots it — but the frozen-geometry single
+scan** from 60°→0° — Orcastrator's scan tool plots it — but the frozen-geometry single
 points are what make the convergence study clean.)
 
 ### 2.3 The curated grid + ORCA keyword lines
 
 Run this **method × basis** grid as single points on **both** geometries (32 single
 points). Each cell's ORCA input is just the keyword line shown, plus your geometry —
-these are the exact lines to paste into a Workbench **recipe** (`calctype = SP`):
+these are the exact lines to paste into an Orcastrator **recipe** (`calctype = SP`):
 
 | Method ↓ / Basis → | `STO-3G` (minimal) | `def2-SVP` (DZ)    | `def2-TZVP` (TZ)    | `def2-QZVP` (QZ)    |
 | ------------------ | ------------------ | ------------------ | ------------------- | ------------------- |
@@ -352,10 +352,10 @@ Plus **one reference** at your best affordable level:
 - `HF`, `PBE`, `B3LYP`, `MP2`, `CCSD(T)` and the four `def2`/`STO-3G` bases all work as
   **bare** keyword lines — no auxiliary basis needed.
 - **Cores/memory** are set with `%pal nprocs <N> end` and `%maxcore <MB> end` (or via
-  Workbench's global hardware defaults). For timing comparisons keep them **fixed**
+  Orcastrator's global hardware defaults). For timing comparisons keep them **fixed**
   across the grid.
 - To **record wall-clock time**: ORCA prints `TOTAL RUN TIME` at the bottom of each
-  `.out`. Read it from there (or Workbench's live timing).
+  `.out`. Read it from there (or Orcastrator's live timing).
 
 ### 2.4 Sub-study — the DFT ladder at fixed basis
 
@@ -387,7 +387,7 @@ $$\text{CH}_3\text{OH} \;\longrightarrow\; \text{CH}_3\text{O}^- + \text{H}^+,
 \qquad \Delta E = E(\text{CH}_3\text{O}^-) + E(\text{H}^+) - E(\text{CH}_3\text{OH}).$$
 
 (The bare proton H⁺ has no electrons, so $E(\text{H}^+)=0$; set the methoxide anion's
-**charge = −1** in Workbench.) Run it **without** and **with** diffuse functions:
+**charge = −1** in Orcastrator.) Run it **without** and **with** diffuse functions:
 
 - `! B3LYP def2-TZVP` (no diffuse) vs. `! B3LYP ma-def2-TZVP` (minimally augmented).
 

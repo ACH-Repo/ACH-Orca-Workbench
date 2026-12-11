@@ -1,4 +1,4 @@
-# ORCA Workbench — Internship Task Scripts
+# Orcastrator — Internship Task Scripts
 
 A set of self-contained computational-chemistry assignments, written in the style
 of a university lab-course script (*Praktikumsskript*): each begins with a
@@ -8,8 +8,8 @@ substantial **theory section** that teaches the concepts, then states an
 ## How to use these
 
 Each script tells you **what to calculate and what to report — not which buttons
-to press.** Working out how to make your tools (ORCA, driven through ORCA
-Workbench) produce the required numbers and plots is part of the exercise. If a
+to press.** Working out how to make your tools (ORCA, driven through
+Orcastrator) produce the required numbers and plots is part of the exercise. If a
 task turns out to be awkward or impossible to carry out smoothly, that is useful
 signal in its own right — note it.
 

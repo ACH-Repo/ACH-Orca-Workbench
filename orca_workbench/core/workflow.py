@@ -6,7 +6,7 @@ carry tokens between them:
   - geometry : a molecular structure flowing into a calculation
   - results  : computed properties (energies, frequencies, shieldings, …)
 
-The graph is authored visually in the Workflow tab and persisted in project.json.
+The graph is authored visually in the Workflow tab and persisted in project.orcast.
 For Milestone 1 it is expanded *statically* (no conditionals) into the existing
 PlannedCalc model: every calculation node, for every molecule emitted by the
 Molecules source, becomes a PlannedCalc, and geometry edges become parent_id

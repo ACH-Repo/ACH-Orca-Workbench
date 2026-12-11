@@ -44,6 +44,13 @@ GEOMSPEC_ENV = "MOLOM_GEOMSPEC_FILE"
 SPEC_FILENAME = "molom_geomspec.json"
 
 
+#: The label of MoloM's button that sends the spec back. Quoted in this app's
+#: status line and in the constraints dialog, so it must read what MoloM's
+#: button reads; it still says the app's old name until MoloM follows the
+#: rename to Orcastrator, and then this one line changes.
+SEND_BUTTON_LABEL = "Send to ORCA Workbench"
+
+
 def request_path(scratch_dir):
     # type: (str) -> str
     """Where MoloM should write the spec, given a scratch directory."""
