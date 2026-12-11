@@ -15,6 +15,7 @@ from typing import Optional
 from orca_workbench.core import config as config_mod
 from orca_workbench.core import coords as coords_mod
 from orca_workbench.core import molom_link
+from orca_workbench.core import procs
 from orca_workbench.core import resolve as resolve_mod
 from orca_workbench.core import roundtrip as roundtrip_mod
 from orca_workbench.ui import extprog as extprog_mod
@@ -1613,7 +1614,7 @@ class MoleculesTab(ttk.Frame):
             messagebox.showerror("Bad SMILES", str(e))
             return
         try:
-            subprocess.Popen([editor, molpath])
+            subprocess.Popen([editor, molpath], **procs.hidden())
         except Exception as e:
             messagebox.showerror("Launch failed",
                                  "Could not launch the 2D editor:\n{}\n\n{}".format(editor, e))
@@ -1712,7 +1713,7 @@ class MoleculesTab(ttk.Frame):
             open_xyz_3d(self, self.app, mol.xyz_path)
             return
         try:
-            subprocess.Popen([avo, abs_xyz])
+            subprocess.Popen([avo, abs_xyz], **procs.hidden())
         except Exception as e:
             messagebox.showerror("Launch failed",
                                  "Could not launch the 3D editor:\n{}\n\n{}".format(avo, e))
@@ -2020,7 +2021,7 @@ def open_xyz_3d(parent, app, xyz_path, slot="viewer_3d_path"):
     viewer = extprog_mod.program_path(slot)
     if viewer and (os.path.isfile(viewer) or _on_path(viewer)):
         try:
-            subprocess.Popen([viewer, abs_xyz])
+            subprocess.Popen([viewer, abs_xyz], **procs.hidden())
             app.set_status("Opened {} in the external viewer.".format(os.path.basename(abs_xyz)))
             return
         except Exception as e:
@@ -2064,7 +2065,8 @@ def define_geom_in_molom(parent, app, xyz_path, on_spec, slot="editor_3d_path"):
     target = molom_link.request_path(scratch)
     try:
         child = subprocess.Popen([program, abs_xyz],
-                                 env=molom_link.launch_env(target))
+                                 env=molom_link.launch_env(target),
+                                 **procs.hidden())
     except Exception as exc:
         messagebox.showerror("Launch failed",
                              "Could not launch:\n{}\n\n{}".format(program,
@@ -2157,7 +2159,7 @@ class OpenXyzDialog(tk.Toplevel):
         if dlg.result:
             self.destroy()
             try:
-                subprocess.Popen([dlg.result, self._xyz_path])
+                subprocess.Popen([dlg.result, self._xyz_path], **procs.hidden())
             except Exception as e:
                 messagebox.showerror("Launch failed", str(e))
 

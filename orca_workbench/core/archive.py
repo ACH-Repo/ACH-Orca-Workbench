@@ -22,6 +22,7 @@ import subprocess
 from typing import Callable, Dict, List, Optional
 
 from orca_workbench.core import orca_parser as _P
+from orca_workbench.core import procs
 from orca_workbench.core import slurm_runtime as _slurm_runtime
 
 
@@ -211,7 +212,7 @@ def create_archive(out_path, root, members, fmt="tar.gz", arc_root=None,
             os.path.basename(external_tool), os.path.basename(out_path),
             " ".join(members)))
         proc = subprocess.run(cmd, cwd=root, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT)
+                              stderr=subprocess.STDOUT, **procs.hidden())
         if proc.returncode != 0:
             raise RuntimeError("archiver failed (exit {}):\n{}".format(
                 proc.returncode, (proc.stdout or b"").decode("utf-8", "replace")[-2000:]))

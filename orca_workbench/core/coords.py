@@ -13,6 +13,8 @@ import subprocess
 import sys
 from typing import List, Optional, Tuple
 
+from orca_workbench.core import procs
+
 
 Atom = Tuple[str, float, float, float]
 
@@ -811,7 +813,7 @@ def _read_with_openbabel(path, fmt, timeout=IMPORT_READ_TIMEOUT_S):
     cmd = [sys.executable, "-m", "orca_workbench.core._obabel_worker", fmt, path]
     try:
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              timeout=timeout)
+                              timeout=timeout, **procs.hidden())
     except subprocess.TimeoutExpired:
         return None, ("reading timed out after {}s - the OpenBabel reader for '{}' "
                       "hung on this file (the format/file may be unreadable).".format(

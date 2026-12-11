@@ -127,9 +127,10 @@ def test_create_archive_external_tool_command(tmp_path, monkeypatch):
     _make_tree(tmp_path)
     calls = {}
 
-    def fake_run(cmd, cwd=None, stdout=None, stderr=None):
+    def fake_run(cmd, cwd=None, stdout=None, stderr=None, **kw):
         calls["cmd"] = cmd
         calls["cwd"] = cwd
+        calls["kw"] = kw
         return type("P", (), {"returncode": 0, "stdout": b""})()
 
     import subprocess
@@ -141,6 +142,8 @@ def test_create_archive_external_tool_command(tmp_path, monkeypatch):
     assert calls["cmd"][2] == os.path.abspath(out)
     assert "proj.json" in calls["cmd"] and "calcs" in calls["cmd"]
     assert calls["cwd"] == str(tmp_path)
+    from orca_workbench.core import procs
+    assert calls["kw"] == procs.hidden()      # 7-Zip gets no console window of its own
 
 
 def test_create_archive_external_needed_without_tool_raises(tmp_path):

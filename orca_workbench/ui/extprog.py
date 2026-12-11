@@ -20,6 +20,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import List, Optional
 
 from orca_workbench.core import config as config_mod
+from orca_workbench.core import procs
 from orca_workbench.ui.modal import make_modal
 
 
@@ -236,7 +237,7 @@ def open_with(parent, config_key, file_path, friendly, description, extra_args=N
             return
     args = [exe] + list(extra_args or []) + [file_path]
     try:
-        subprocess.Popen(args)
+        subprocess.Popen(args, **procs.hidden())
         return
     except Exception as e:
         if messagebox.askyesno(
@@ -249,6 +250,7 @@ def open_with(parent, config_key, file_path, friendly, description, extra_args=N
             if not exe:
                 return
             try:
-                subprocess.Popen([exe] + list(extra_args or []) + [file_path])
+                subprocess.Popen([exe] + list(extra_args or []) + [file_path],
+                                 **procs.hidden())
             except Exception as e2:
                 messagebox.showerror("Launch failed", str(e2), parent=parent)

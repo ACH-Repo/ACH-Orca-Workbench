@@ -50,8 +50,15 @@ Documentation = "https://ach-repo.github.io/ACH-Orca-Workbench/"
 Repository = "https://github.com/ACH-Repo/ACH-Orca-Workbench"
 Issues = "https://github.com/ACH-Repo/ACH-Orca-Workbench/issues"
 
+# Two entry points on purpose, as in the panel plotters. The console one prints
+# (--version, --run, --execute_project, ...); the windowed one is what a shortcut
+# points at, so no console window sits beside the app (Windows: pythonw; Linux:
+# detached from the terminal). See orca_workbench/core/procs.py.
 [project.scripts]
 orca-workbench = "orca_workbench.__main__:_cli"
+
+[project.gui-scripts]
+orca-workbench-gui = "orca_workbench.__main__:_gui"
 
 [tool.setuptools]
 packages = ["orca_workbench", "orca_workbench.core", "orca_workbench.ui"]

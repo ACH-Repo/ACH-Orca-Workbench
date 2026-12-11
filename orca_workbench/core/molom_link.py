@@ -46,9 +46,10 @@ SPEC_FILENAME = "molom_geomspec.json"
 
 #: The label of MoloM's button that sends the spec back. Quoted in this app's
 #: status line and in the constraints dialog, so it must read what MoloM's
-#: button reads; it still says the app's old name until MoloM follows the
-#: rename to Orcastrator, and then this one line changes.
-SEND_BUTTON_LABEL = "Send to ORCA Workbench"
+#: button reads: MoloM's `core/orca.SEND_BUTTON_LABEL`, and MoloM's
+#: `tests/test_orcastrator_name.py` checks the two are equal. (MoloM builds its
+#: copy from "Orcastrator" too; it said "ORCA Workbench" until 2026-12-11.)
+SEND_BUTTON_LABEL = "Send to Orcastrator"
 
 
 def request_path(scratch_dir):

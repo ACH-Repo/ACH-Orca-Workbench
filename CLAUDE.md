@@ -84,6 +84,15 @@ off the core path and gracefully degradable.
   `TEMPSAVE_NAME`, `with_project_ext`, `project_filetypes`, `is_tempsave_path`,
   `find_tempsave`). The one deliberate exception is
   `molom_link.SEND_BUTTON_LABEL`, which must read what MoloM's button reads.
+- **Start every external program with `**procs.hidden()`** (`core/procs.py`):
+  ORCA, its aux tools, archivers, viewers, editors, the OpenBabel worker. Under
+  `orca-workbench-gui` there is no console on Windows, and a console program
+  started from there opens a console window of its own unless it gets
+  `CREATE_NO_WINDOW`; on other systems `hidden()` is `{}`. Exceptions: the
+  headless paths (`core/headless.py`, `core/project_runner.py`), which run in a
+  terminal on purpose, and Linux-only calls (`sbatch`, `bash -lc`). Never write
+  to `sys.stdout`/`sys.stderr` assuming they exist without going through
+  `_gui` (it gives them the log); `print()` is fine either way.
 
 ## Recently built (all merged to `main` unless noted)
 - **Job discovery/import + submit throttle** — Detect jobs / Import calcs
@@ -950,6 +959,26 @@ off the core path and gracefully degradable.
   and the archive; tempsave lookup; both provenance markers). Smoke-tested the
   real window on Windows: legacy tempsave resume/decline, Save as, legacy open.
   487 tests.
+- **Opens without a console window: `orca-workbench-gui`** (1.7.0, same branch).
+  Christian, 2026-12-11: "I want the app to open without a console being open
+  alongside it. We did that change for the panel plotters too." As in the
+  panels, a second entry point: `[project.gui-scripts] orca-workbench-gui =
+  "orca_workbench.__main__:_gui"`, next to the unchanged console
+  `orca-workbench`. **Windows:** pip makes it a pythonw program; `_gui` gives
+  the missing `sys.stdout`/`sys.stderr` the log `~/.orca_workbench.log` (one
+  header line per start; past 1 MB it starts over and keeps one `.1`), and a
+  start-up error is written there and shown in a message box. Every external
+  program is started with `procs.hidden()` (`CREATE_NO_WINDOW`), or each ORCA
+  job and orca_plot run would open a console window of its own - checked under
+  pythonw with a real ORCA 6.0.1 job: no window, job done. **Linux (gateway):**
+  there are no console-less programs, so `_gui` starts `python -m
+  orca_workbench ARGS` in a new session (stdin closed, output to the log) and
+  returns the prompt; the terminal can be closed. The command-line flags
+  (`--version`, `--help`, `--run`, `--execute_project`, `--archive_export`,
+  `--check-backends`) are never detached, and neither is a start with no
+  `DISPLAY` (so the Tk error shows in the terminal). `pythonw -m
+  orca_workbench` / `pyw -m orca_workbench` (no stdout) also goes through `_gui`.
+  `core/procs.py`, `tests/test_procs.py`.
 
 ## Open work / TODO
 - ~~Rename the package, command and PyPI name to Orcastrator too?~~ **DECIDED
@@ -968,12 +997,27 @@ off the core path and gracefully degradable.
   `orca_workbench` folder), and the config would need a fallback read of
   `~/.orca_workbench.json` (the pattern `config._legacy_config_path` uses for
   `~/.orca_studio.json`).
-- **MoloM still says "ORCA Workbench"** - its `docs/ORCA_WORKBENCH.md`, its
-  help text and its **"Send to ORCA Workbench"** button. This app quotes that
-  button label in two places through `molom_link.SEND_BUTTON_LABEL`; change that
-  one line when MoloM's button changes. The environment-variable protocol
+- ~~MoloM still says "ORCA Workbench"~~ **DONE 2026-12-11** (MoloM `main`):
+  its button reads **"Send to Orcastrator"** (`molom/core/orca.py`
+  `PARTNER_NAME` / `SEND_BUTTON_LABEL`), and so do its status lines, About, help
+  text and `docs/ORCA_WORKBENCH.md`. This app's `molom_link.SEND_BUTTON_LABEL`
+  says the same; MoloM's `tests/test_orcastrator_name.py` compares the two when
+  this package is importable. The environment-variable protocol
   (`MOLOM_ROUNDTRIP_FILE`, `MOLOM_GEOMSPEC_FILE`) is NOT part of the rename and
   must not change.
+- **An app icon for Orcastrator** (Christian, 2026-12-11: "put into todo's an
+  icon"). There is none: the window, the taskbar and `orca-workbench-gui.exe`
+  show Tk's and Python's default. Wanted: one source image in the package
+  (`orca_workbench/resources/`, listed in package data), set as the window icon
+  with `iconphoto` (works on Windows and under ThinLinc/X11), plus an `.ico` for
+  Windows shortcuts. The panels did the same, so copy their way: Triplot
+  (`ACH-DSC-Panel`) has `tools/make_icon.py` (draws the icon, writes the
+  `.png`/`.ico`), `resources/icon.ico` and `register.py` (Start Menu shortcut to
+  the `-gui` command and the file association). Do both together here: a Start
+  Menu entry for `orca-workbench-gui` with the icon, and double-click on a
+  `.orcast` opening it. Set the shortcut's working folder to a projects folder,
+  because the autosave `tempsave.orcast` is written to the working folder.
+  No design is settled for the picture.
 - **PRE-OPTIMISED RELAXED SCAN FROM MoloM -> N SEPARATE ORCA JOBS.** Christian,
   2026-09-09: "If I do a relaxed Scan in ORCA, doesn't it make sense to do a
   relaxed, preoptimized scan in MoloM and then do separate calculations on the

@@ -1,6 +1,8 @@
 # Installation
 
-Orcastrator is a Python package that installs a console command, `orca-workbench`.
+Orcastrator is a Python package that installs two commands: `orca-workbench`, a
+console program, and `orca-workbench-gui`, which opens the window with no console
+beside it (see [Without a console window](#without-a-console-window)).
 Python **≥ 3.9** with **Tkinter** (bundled with most Python builds) is required;
 the heavy dependencies (`rdkit`, `openbabel-wheel`, `matplotlib`) are pulled in
 automatically.
@@ -62,6 +64,26 @@ link):
     isn't on `PATH`, so `py -m orca_workbench` is the reliable way to launch from
     anywhere. (pip prints that Scripts path during install if you'd rather add it
     to `PATH`.)
+
+## Without a console window
+
+`orca-workbench` is a console program: it keeps a terminal (on Windows, a console
+window) open beside the app. For everyday use there is a second command,
+**`orca-workbench-gui`**, which opens only the window. Point a shortcut at it.
+
+- **Windows:** it is installed next to `orca-workbench`, in the same `Scripts`
+  folder (pip prints the path), as `orca-workbench-gui.exe`. ORCA jobs and
+  helper programs started from the app also run without console windows.
+  `pyw -m orca_workbench` does the same when that folder is not on `PATH`.
+- **Cluster / Linux:** `orca-workbench-gui` starts the window and gives the prompt
+  back at once, so the terminal can be closed without ending the app. (Over SSH
+  X-forwarding the window still needs that SSH connection; in a ThinLinc desktop
+  nothing else is needed.) With no display set it runs like `orca-workbench`, so
+  the error shows in the terminal.
+
+Without a console the app's messages, including the details of any error, go to
+`~/.orca_workbench.log` (next to the settings file). Use `orca-workbench` for the
+command-line options (`--version`, `--help`, `--check-backends`, ...).
 
 ## Verify the environment
 

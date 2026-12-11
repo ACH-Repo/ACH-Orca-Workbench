@@ -90,6 +90,26 @@ python -m orca_workbench
 On Linux/macOS use `source .venv/bin/activate` instead of the second line.
 </details>
 
+### Without a console window
+
+`orca-workbench` is a console program: it keeps a terminal (on Windows, a console
+window) open beside the app. For everyday use there is a second command,
+**`orca-workbench-gui`**, which opens only the window. Point a shortcut at it.
+
+- **Windows:** it is installed next to `orca-workbench`, in the same `Scripts`
+  folder (pip prints the path), as `orca-workbench-gui.exe`. ORCA jobs and
+  helper programs started from the app also run without console windows.
+  `pyw -m orca_workbench` does the same when that folder is not on `PATH`.
+- **Cluster / Linux:** `orca-workbench-gui` starts the window and gives the prompt
+  back at once, so the terminal can be closed without ending the app. (Over SSH
+  X-forwarding the window still needs that SSH connection; in a ThinLinc desktop
+  nothing else is needed.) With no display set it runs like `orca-workbench`, so
+  the error shows in the terminal.
+
+Without a console the app's messages, including the details of any error, go to
+`~/.orca_workbench.log` (next to the settings file). Use `orca-workbench` for the
+command-line options (`--version`, `--help`, `--check-backends`, ...).
+
 ### Verify the environment
 
 ```bash
@@ -218,7 +238,7 @@ All are pulled in automatically by the `pip install -e .` step above (Windows wh
 
 ```
 ACH-Orca-Workbench/
-├── pyproject.toml            # package metadata + the `orca-workbench` console script
+├── pyproject.toml            # package metadata + the `orca-workbench` and `orca-workbench-gui` commands
 ├── requirements.txt
 ├── orca_workbench/
 │   ├── __main__.py           # entry point + --diagnose / --help / project-path arg
@@ -231,6 +251,7 @@ ACH-Orca-Workbench/
 │   │   ├── reporting.py      # result extractors → JSON + CSV
 │   │   ├── spectra.py        # line-broadening math (no numpy needed)
 │   │   ├── local_runner.py   # serial local-ORCA job queue (PC mode)
+│   │   ├── procs.py          # no-console start: log file, hidden child programs, detach
 │   │   ├── workflow.py       # node-graph pipeline model + conditional expansion
 │   │   ├── project.py        # project file model (<name>.orcast: molecules, planned calcs)
 │   │   └── config.py         # per-user config (~/.orca_workbench.json)

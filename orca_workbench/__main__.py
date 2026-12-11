@@ -1,6 +1,10 @@
 # Orcastrator (called ORCA Workbench up to 1.6.0; the command and the import
 # package still carry the old name: `orca-workbench`, `orca_workbench`).
 #
+# Two commands run this file: `orca-workbench` (`_cli`, a console program for
+# the command-line flags) and `orca-workbench-gui` (`_gui`, the windowed one a
+# shortcut points at: no console window beside the app; see core/procs.py).
+#
 # Setup on Lido (one-time):
 #   1. Copy the whole orca_workbench source tree into a stable location, e.g.
 #         /work/<your_id>/hacks/orca_workbench
@@ -33,6 +37,10 @@ def _print_usage():
     print("Usage: orca-workbench [PROJECT.orcast] [--diagnose | --check-backends | --help]")
     print("       Orcastrator (formerly ORCA Workbench). Without arguments, launches the")
     print("       GUI with an empty project.")
+    print("       orca-workbench-gui [PROJECT.orcast] starts the window with no console")
+    print("       beside it (on Linux: detached, so the terminal can be closed); its")
+    print("       messages go to ~/.orca_workbench.log. Use orca-workbench for the")
+    print("       command-line options below.")
     print()
     print("  --version, -V       Print the version, install location, python, and the")
     print("                      ORCA executable this install resolves — then exit. Use")
@@ -216,5 +224,67 @@ def _cli():
     main(project_path)
 
 
+# Flags that do their work in the terminal and exit; `_gui` never detaches them.
+_HEADLESS_FLAGS = ("--help", "-h", "--version", "-V", "--check-backends", "--run",
+                   "--execute_project", "--archive_export")
+
+
+def _gui():
+    """`orca-workbench-gui`: the app without a console window beside it.
+
+    Windows runs this under pythonw (no console): output and errors go to the
+    log, and a start-up failure is shown in a message box instead of
+    vanishing. Linux/macOS have no console-less programs, so the window is
+    started in a session of its own and the prompt comes back - the terminal
+    can be closed. Headless flags are passed straight to `_cli`."""
+    from orca_workbench.core import procs
+    argv = sys.argv[1:]
+    headless = any(a in _HEADLESS_FLAGS for a in argv)
+    if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY")
+                                                 or os.environ.get("WAYLAND_DISPLAY")):
+        headless = True    # no window can open: run here so the error is seen
+    if sys.platform != "win32" and not headless:
+        try:
+            child = procs.start_detached([sys.executable, "-m", "orca_workbench"] + argv)
+        except OSError as e:
+            print("error: could not start the window: {}".format(e))
+            sys.exit(1)
+        print("Orcastrator is starting in its own window (pid {}). This terminal "
+              "can be closed; messages go to {}".format(child.pid, procs.log_path()))
+        sys.exit(0)
+    log = procs.give_output_a_home(argv)
+    try:
+        _cli()
+    except SystemExit:
+        raise
+    except BaseException:
+        import traceback
+        traceback.print_exc()          # into the log when there is no console
+        if log:
+            _tell_startup_failure(log)
+        sys.exit(1)
+
+
+def _tell_startup_failure(log):
+    """No console to read: say in a window that the app could not start."""
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror("Orcastrator could not start",
+                             "Orcastrator stopped with an error.\n\n"
+                             "The details are in:\n{}".format(log))
+        root.destroy()
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
-    _cli()
+    # `pythonw -m orca_workbench` (Windows, no console) is `orca-workbench-gui`
+    # by another road: give it the log too. With a console, or as the detached
+    # child `_gui` starts on Linux (its output already goes to the log), `_cli`.
+    if sys.stdout is None or sys.stderr is None:
+        _gui()
+    else:
+        _cli()

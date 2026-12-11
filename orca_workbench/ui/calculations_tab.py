@@ -30,6 +30,7 @@ from orca_workbench.core import coords as coords_mod
 from orca_workbench.core import discovery as discovery_mod
 from orca_workbench.core import geomspec as geomspec_mod
 from orca_workbench.core import molom_link
+from orca_workbench.core import procs
 from orca_workbench.core import inputs as inputs_mod
 from orca_workbench.ui.shortcuts import install_tree_shift_select
 from orca_workbench.core import local_runner as local_runner_mod
@@ -2730,7 +2731,7 @@ class CalculationsTab(ttk.Frame):
                 exe += ".exe"
             if not os.path.isfile(exe):
                 return None, None, "{} not found next to the ORCA executable:\n{}".format(tool, exe)
-            return [exe] + list(tool_args), {"cwd": rundir_abs}, None
+            return [exe] + list(tool_args), dict(cwd=rundir_abs, **procs.hidden()), None
         import shlex
         template = slurm_mod.load_template()
         modules = "\n".join(ln for ln in template.splitlines()

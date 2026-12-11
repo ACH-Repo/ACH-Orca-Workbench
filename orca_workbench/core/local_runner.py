@@ -18,6 +18,8 @@ import shutil
 import subprocess
 from typing import Dict, List, Optional
 
+from orca_workbench.core import procs
+
 
 def resolve_orca_exe(exe):
     # type: (str) -> str
@@ -134,6 +136,7 @@ class LocalRunner(object):
                 stdout=job._out_fh,
                 stderr=subprocess.STDOUT,
                 env=env,
+                **procs.hidden()   # no console window per job (core/procs.py)
             )
             job.state = RUNNING
         except Exception as e:
