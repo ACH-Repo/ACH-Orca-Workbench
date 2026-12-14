@@ -979,6 +979,15 @@ off the core path and gracefully degradable.
   `DISPLAY` (so the Tk error shows in the terminal). `pythonw -m
   orca_workbench` / `pyw -m orca_workbench` (no stdout) also goes through `_gui`.
   `core/procs.py`, `tests/test_procs.py`.
+- **Right-click menu: spectrum plots only when there is something to plot**
+  (1.7.0, same branch). Christian, 2026-12-14: greyed-out entries "will only
+  clutter the screen the more plot types are added ... except for IR because it
+  is so common". `calculations_tab.spectrum_menu_entries` decides: NMR, UV-Vis,
+  EPR and ENDOR appear only when the selection has a finished calc of that kind;
+  IR is always listed, greyed when it cannot plot. A new spectrum type goes into
+  `SPECTRUM_KINDS`; `ALWAYS_SHOWN_SPECTRA` is the list of exceptions. The SCF
+  energy bar chart is not a spectrum and keeps its greyed entry.
+  `tests/test_spectrum_menu.py`.
 
 ## Open work / TODO
 - ~~Rename the package, command and PyPI name to Orcastrator too?~~ **DECIDED

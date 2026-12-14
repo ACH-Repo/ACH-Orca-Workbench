@@ -23,7 +23,7 @@ import threading
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from orca_workbench.core import config as config_mod
 from orca_workbench.core import coords as coords_mod
@@ -65,6 +65,32 @@ _TAGS = {
     "skipped": "#ede7f6",      # pale purple — condition not met, won't run
     "interrupted": "#ffe0b2",  # pale orange — stopped before finishing
 }
+
+
+# The right-click menu's spectrum plots, in menu order: (kind, what it needs).
+# ENDOR is drawn from the same EPR calcs as EPR.
+SPECTRUM_KINDS = (("IR", "FREQ"), ("NMR", "NMR"), ("UV-Vis", "TD-DFT"),
+                  ("EPR", "EPR"), ("ENDOR", "EPR"))
+# Shown greyed out when the selection has nothing to plot. Every other kind is
+# left out of the menu then (Christian, 2026-12-14: greyed entries "will only
+# clutter the screen the more plot types are added ... except for IR because it
+# is so common").
+ALWAYS_SHOWN_SPECTRA = ("IR",)
+
+
+def spectrum_menu_entries(counts):
+    # type: (Dict[str, int]) -> List[Tuple[str, str, bool]]
+    """(label, kind, enabled) for each spectrum entry of the right-click menu,
+    given how many finished calcs of the selection each kind can plot."""
+    out = []
+    for kind, needs in SPECTRUM_KINDS:
+        n = counts.get(kind, 0)
+        if n:
+            out.append(("Plot {} spectrum ({} selected)".format(kind, n), kind, True))
+        elif kind in ALWAYS_SHOWN_SPECTRA:
+            out.append(("Plot {} spectrum  (select finished {})".format(kind, needs),
+                        kind, False))
+    return out
 
 
 class CalculationsTab(ttk.Frame):
@@ -2312,31 +2338,19 @@ class CalculationsTab(ttk.Frame):
         finished_uvvis = [c for c in calcs if self._is_finished_type(c, "TDDFT")]
         finished_epr = [c for c in calcs if self._is_finished_type(c, "EPR")]
 
-        if finished_freq:
-            menu.add_command(label="Plot IR spectrum ({} selected)".format(len(finished_freq)),
-                             command=lambda cs=list(finished_freq): self._plot_ir(cs))
-        else:
-            menu.add_command(label="Plot IR spectrum  (select finished FREQ)",
-                             state=tk.DISABLED)
-        if finished_nmr:
-            menu.add_command(label="Plot NMR spectrum ({} selected)".format(len(finished_nmr)),
-                             command=lambda cs=list(finished_nmr): self._plot_nmr(cs))
-        else:
-            menu.add_command(label="Plot NMR spectrum  (select finished NMR)", state=tk.DISABLED)
-        if finished_uvvis:
-            menu.add_command(label="Plot UV-Vis spectrum ({} selected)".format(len(finished_uvvis)),
-                             command=lambda cs=list(finished_uvvis): self._plot_uvvis(cs))
-        else:
-            menu.add_command(label="Plot UV-Vis spectrum  (select finished TD-DFT)",
-                             state=tk.DISABLED)
-        if finished_epr:
-            menu.add_command(label="Plot EPR spectrum ({} selected)".format(len(finished_epr)),
-                             command=lambda cs=list(finished_epr): self._plot_epr(cs))
-            menu.add_command(label="Plot ENDOR spectrum ({} selected)".format(len(finished_epr)),
-                             command=lambda cs=list(finished_epr): self._plot_endor(cs))
-        else:
-            menu.add_command(label="Plot EPR spectrum  (select finished EPR)",
-                             state=tk.DISABLED)
+        plotters = {"IR": (finished_freq, self._plot_ir),
+                    "NMR": (finished_nmr, self._plot_nmr),
+                    "UV-Vis": (finished_uvvis, self._plot_uvvis),
+                    "EPR": (finished_epr, self._plot_epr),
+                    "ENDOR": (finished_epr, self._plot_endor)}
+        for label, kind, enabled in spectrum_menu_entries(
+                {k: len(v[0]) for k, v in plotters.items()}):
+            if enabled:
+                cs, plot = plotters[kind]
+                menu.add_command(label=label,
+                                 command=lambda cs=list(cs), plot=plot: plot(cs))
+            else:
+                menu.add_command(label=label, state=tk.DISABLED)
 
         # Final SCF energies across the selection, as a grouped bar chart (bars
         # grouped by molecule, one per calc type). Any finished calc contributes.
