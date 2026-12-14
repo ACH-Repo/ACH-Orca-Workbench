@@ -55,6 +55,18 @@ ends the job without that copy, so the orbitals, trajectories and scan files
 are usually lost. The output, which is written to the run folder as ORCA
 goes, is then the only record of how far the calculation got.
 
+Since 1.7.0 the job script also tells SLURM how ORCA ended. Before, a job
+whose ORCA crashed still counted as COMPLETED, so a job waiting on it (a
+FREQ submitted with `afterok` on its OPT) started from a half-optimised
+geometry. Now the crashed job is FAILED and the waiting job stays in the
+queue (reason `DependencyNeverSatisfied`) until you cancel it. ORCA's
+scratch files (`*.tmp`, `*.tmp.0`, ...) are left on the node instead of
+being copied back; a failed frequency job used to leave gigabytes of them
+in its run folder. If you saved your own submit script under
+**Settings > SLURM submit script**, it does not get these changes by
+itself: the app says so when you build, and the editor lists what is
+missing.
+
 ### Restarting from the output
 
 Right-click a failed calc and choose **Restart from the .out (N failed)...**,
@@ -72,6 +84,10 @@ what the output holds:
   new ones as one curve.
 - **Anything that never started an optimisation** (a FREQ, an SP, NMR) starts
   again from the beginning with the same input.
+- **A calc that starts from another calc's geometry** (a FREQ on its OPT)
+  restarts only once that calc has finished. A crashed OPT leaves a
+  half-optimised geometry behind, so restart the OPT first and its FREQ
+  once the OPT is done.
 
 A window lists what will happen to each calc, and why any cannot be restarted
 (a scan over two coordinates, a scan that already finished, a job still in the

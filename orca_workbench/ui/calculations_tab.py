@@ -1244,6 +1244,7 @@ class CalculationsTab(ttk.Frame):
         except Exception as e:
             messagebox.showerror("Slurm template missing", str(e))
             return 0
+        self._note_template_fixes()
         n_ok = n_skip = 0
         slurm_paths = []  # type: List[str]
         pd = ProgressDialog(self, "Building calculations", total=len(targets)) if targets else None
@@ -1771,6 +1772,7 @@ class CalculationsTab(ttk.Frame):
         except Exception as e:
             messagebox.showerror("Slurm template missing", str(e))
             return
+        self._note_template_fixes()
         ids = [cid for cid in calc_ids if self.app.project.calc_by_id(cid) is not None]
         if not ids:
             return
@@ -2998,6 +3000,15 @@ class CalculationsTab(ttk.Frame):
         if self._own_state(calc)[3]:
             return restart_mod.Plan("skip", [], reason="the job is still queued or running "
                                                        "(press Refresh if it is not)")
+        src = calc.geometry_source or ""
+        if src.startswith("parent:"):
+            parent = self.app.project.calc_by_id(src[len("parent:"):])
+            if parent is not None and not self._own_state(parent)[2]:
+                # Its .xyz would be a half-optimised geometry (or none at all).
+                return restart_mod.Plan(
+                    "skip", [], reason="it starts from the geometry of {}, which has "
+                                       "not finished: restart that one first, and this "
+                                       "one once it is done".format(self._short(parent)))
         op = self._out_path(calc)
         if not op or not os.path.isfile(op):
             return restart_mod.Plan("skip", [], reason="no .out found")
@@ -3365,6 +3376,29 @@ class CalculationsTab(ttk.Frame):
         if items:
             self.tree.selection_set(items)
         return "break"
+
+    def _note_template_fixes(self):
+        """A user's own saved submit script that lacks fixes of the packaged one:
+        say so in the log at every build, and once per session in a window. The
+        saved script is never changed by the app."""
+        missing = slurm_mod.override_missing_fixes()
+        if not missing:
+            return
+        self._log("NOTE your own SLURM submit script (Settings > SLURM submit script) "
+                  "lacks {} fix(es) of the packaged one:".format(len(missing)))
+        for why in missing:
+            self._log("  - " + why)
+        if getattr(self, "_warned_template_fixes", False):
+            return
+        self._warned_template_fixes = True
+        messagebox.showwarning(
+            "Your submit script is missing fixes",
+            "Jobs are built from your own SLURM submit script (Settings > SLURM submit "
+            "script), saved from an older version. It lacks:\n\n{}\n\nThe jobs still "
+            "build. To get the fixes, open Settings > SLURM submit script, press "
+            "'Reset to packaged default' and put your own changes (partition, --mem, ...) "
+            "back in.".format("\n\n".join("- " + w for w in missing)),
+            parent=self)
 
     def _log(self, msg):
         self.log.configure(state=tk.NORMAL)

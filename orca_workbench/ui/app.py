@@ -1318,6 +1318,13 @@ class _SlurmTemplateDialog(tk.Toplevel):
                   "placeholders are filled per job — keep them. Stored per-machine in your "
                   "config, not in project files.", wraplength=720, justify=tk.LEFT,
                   foreground="#444").pack(anchor=tk.W, padx=10, pady=(10, 6))
+        missing = slurm_mod.missing_fixes(slurm_mod.load_template())
+        if missing:      # only a saved own script can lack them
+            ttk.Label(self, text="This is your own saved script, and it lacks fixes of the "
+                      "packaged one:\n" + "\n".join("- " + w for w in missing) +
+                      "\nPress 'Reset to packaged default' and put your own changes back in.",
+                      wraplength=720, justify=tk.LEFT,
+                      foreground="#a33").pack(anchor=tk.W, padx=10, pady=(0, 6))
 
         frame = ttk.Frame(self)
         frame.pack(fill=tk.BOTH, expand=True, padx=10)

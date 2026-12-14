@@ -197,7 +197,12 @@ off the core path and gracefully degradable.
   files) so changing e.g. `--partition=long`→`short` applies to every built job;
   `slurm.load_template()` prefers the override, falls back to the packaged
   `data/slurm_template.sh`, and editing to match the default clears the override
-  so package updates keep flowing. (Design note: per-machine template is the 90%
+  so package updates keep flowing. A saved override is never changed by
+  the app: `slurm.TEMPLATE_FIXES` marks fixes of the packaged script and
+  `override_missing_fixes()` drives a log note at every build plus one
+  window per session (`_note_template_fixes`) and a red line in the editor.
+  Add a (marker, description) pair there whenever the packaged script gains
+  a fix. (Design note: per-machine template is the 90%
   case; per-*recipe* SLURM overrides behind an "Advanced" expander would be the
   next layer for per-job-type control — deliberately NOT a parallel "slurm recipe"
   tab + per-calc selector, to avoid complexity creep.) Plus three **DEBUG**
@@ -1102,6 +1107,24 @@ off the core path and gracefully degradable.
   (on exit or a trapped signal). A power cut runs neither, so `.gbw`, `_trj.xyz`
   and scan files are normally LOST; only the streamed `.out`, the `.err` and the
   input are in the run folder. A resume must take its geometry from the .out.
+  JOB SCRIPT FIXES (2026-12-14, from Christian's status report of the
+  Zn_bc_Deacon run): the script now ends with `exit ${ORCA_STATUS}` (ORCA's
+  status, set to 1 when the .out tail lacks ORCA TERMINATED NORMALLY), because
+  it used to end with `cd`'s 0, so SLURM called two crashed OPTs COMPLETED and
+  their afterok FREQs ran on half-optimised geometries. `finalize_job` deletes
+  `*.tmp` AND `*.tmp.*` in /scratch before the copy-back: ORCA's response files
+  (`.SCFVE.tmp.0`, `.cpscfvec.LINEQ_B.tmp.0`, 300-450 MB each) were copied to
+  /work, about 2 GB per failed FREQ, and one job sat for hours copying them
+  at ~40 KB/s. Checked under Git Bash with a fake ORCA (normal: exit 0, .gbw
+  and .xyz back, no .tmp; error with exit 0: exit 1; exit 2: exit 2). Not
+  yet run on the cluster. That run's real failure was memory, not the power
+  cut: 15 x %maxcore 5000 = 75 GB against --mem=60G, and every analytic FREQ
+  was OOM-killed at CP-SCF iteration 0 (MaxRSS 55-62 GB). Christian was told
+  to set Settings > Default memory per core to 3000. A build-time warning
+  (cores x maxcore against the script's --mem) was offered, not built.
+  The restart refuses a calc whose `parent:` geometry source has not
+  finished (`_restart_plan`): a crashed OPT's `<mol>.xyz` is half-optimised
+  and `_parent_geometry_path` does not check the parent's state.
   Separately worth asking Christian: a periodic copy-back in the template
   (e.g. every 15 min) so the next outage loses less. Also open: on the
   cluster, "Open output (.out)" did nothing useful for the failed calcs,

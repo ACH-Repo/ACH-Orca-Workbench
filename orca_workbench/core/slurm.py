@@ -66,6 +66,41 @@ def missing_required_placeholders(text):
     return [p for p in REQUIRED_PLACEHOLDERS if "!!##{}##!!".format(p) not in (text or "")]
 
 
+# Fixes in the packaged template that a user's own template, saved from an older
+# one, lacks: (text that marks the fix, what the fix does). A saved template is
+# never changed behind the user's back, so the app can only point at these.
+TEMPLATE_FIXES = (
+    ("ORCA_STATUS",
+     "tells SLURM when ORCA failed (1.7.0): without it SLURM calls a crashed ORCA "
+     "COMPLETED and a job waiting on it (afterok) starts from a half-finished result"),
+    ("*.tmp.*",
+     "leaves ORCA's scratch files on the node (1.7.0): without it a failed job copies "
+     "gigabytes of *.tmp.0 files back to the run folder"),
+)
+
+
+def missing_fixes(text):
+    # type: (str) -> list
+    """What `text` lacks of TEMPLATE_FIXES, as the descriptions."""
+    return [why for mark, why in TEMPLATE_FIXES if mark not in (text or "")]
+
+
+def override_missing_fixes(get=None):
+    # type: (object) -> list
+    """For a user's own saved template: the packaged fixes it lacks. [] when the
+    packaged template is in use (it has them all)."""
+    try:
+        if get is None:
+            from orca_workbench.core import config as config_mod
+            get = config_mod.get
+        override = get(CONFIG_KEY)
+    except Exception:
+        return []
+    if not override or not str(override).strip():
+        return []
+    return missing_fixes(override)
+
+
 def render_slurm(template, inp_filename, rundir, jobname, cores, usermail, preamble=""):
     # type: (str, str, str, str, int, str, str) -> str
     """Fill in the slurm template. `rundir` should be the path relative

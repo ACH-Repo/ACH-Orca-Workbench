@@ -40,7 +40,10 @@ mkdir -p ${LOCAL_COMPUTE_DIRECTORY}
 finalize_job()
 {
   echo  "function finalize_job called at `date`"
-  rm --force *.tmp
+  # ORCA's scratch files (name.tmp, name.SCFVE.tmp.0, name.cpscfvec.LINEQ_B.tmp.0,
+  # name.cpscfvec.POPLE_S.tmp.proc3.0, ...) are of no use once ORCA has stopped and
+  # a failed frequency job leaves gigabytes of them: they stay on the node.
+  rm --force ${LOCAL_COMPUTE_DIRECTORY}/*.tmp ${LOCAL_COMPUTE_DIRECTORY}/*.tmp.*
   cp --archive --update --verbose \
       ${LOCAL_COMPUTE_DIRECTORY}/* \
       ${WORK_DIRECTORY_TO_STORE_RESULTS}
@@ -65,7 +68,21 @@ cd ${LOCAL_COMPUTE_DIRECTORY}
 # Linux block-buffers stdout and you only see output in large chunks.
 echo "Starting orca: "
 stdbuf -oL -eL $( which --skip-alias orca ) $( basename ${INPUT_FILE} ) &
-wait
+wait $!
+ORCA_STATUS=$?
+
+# How ORCA really ended, for SLURM. Without this the script ends with the status
+# of its last command (`cd`, always 0): SLURM then calls a crashed ORCA
+# COMPLETED, and a job waiting on this one (--dependency=afterok) starts from a
+# half-finished result. In case ORCA exits 0 after an error in one of its
+# sub-programs, the end of its output is checked too (before the copy-back below
+# appends its own lines). The output file is the --output line above.
+ORCA_OUTPUT=${WORK_DIRECTORY_TO_STORE_RESULTS}/${SLURM_JOB_NAME}-${SLURM_JOB_ID}.out
+if [ ${ORCA_STATUS} -eq 0 ] && [ -f "${ORCA_OUTPUT}" ] && \
+   ! tail -c 100000 "${ORCA_OUTPUT}" | grep -q "ORCA TERMINATED NORMALLY"; then
+  ORCA_STATUS=1
+fi
+echo "ORCA exit status for SLURM: ${ORCA_STATUS}"
 
 echo "Finalizing job"
 finalize_job
@@ -76,3 +93,4 @@ trap - USR1 SIGQUIT SIGINT SIGABRT SIGKILL \
 
 echo "return to origin."
 cd ${ORIGIN}
+exit ${ORCA_STATUS}

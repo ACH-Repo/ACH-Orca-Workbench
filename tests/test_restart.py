@@ -227,3 +227,38 @@ def test_detect_jobs_does_not_link_the_old_run_again(tmp_path):
     (run / "m-41100000.out").write_text("new run\n")             # the restart ran outside the app
     discovery.relink_project(project)
     assert calc.job_id == "41100000"
+
+
+# --- a calc that starts from its parent's geometry waits for that parent ---
+
+def _tab_stub(parent_done, tmp_path):
+    from types import SimpleNamespace
+    parent = SimpleNamespace(id="opt1", name="OPT x")
+    child = SimpleNamespace(id="freq1", geometry_source="parent:opt1", geom_spec=None,
+                            molecule_filename="x")
+    out = tmp_path / "x-2.out"
+    out.write_text("ORCA finished by error termination in SCF RESPONSE\n", encoding="utf-8")
+    states = {"opt1": ("done", "done", True, False) if parent_done
+              else ("error in output", "error", False, False),
+              "freq1": ("error in output", "error", False, False)}
+    project = SimpleNamespace(calc_by_id=lambda i: {"opt1": parent, "freq1": child}.get(i))
+    stub = SimpleNamespace(app=SimpleNamespace(project=project),
+                           _own_state=lambda c: states[c.id],
+                           _out_path=lambda c: str(out),
+                           _short=lambda c: c.name)
+    return stub, child
+
+
+def test_a_freq_on_a_crashed_optimisation_is_not_restarted(tmp_path):
+    from orca_workbench.ui.calculations_tab import CalculationsTab
+    stub, child = _tab_stub(parent_done=False, tmp_path=tmp_path)
+    plan = CalculationsTab._restart_plan(stub, child)
+    assert plan.kind == "skip"
+    assert "OPT x" in plan.reason and "restart that one first" in plan.reason
+
+
+def test_a_freq_on_a_finished_optimisation_starts_again(tmp_path):
+    from orca_workbench.ui.calculations_tab import CalculationsTab
+    stub, child = _tab_stub(parent_done=True, tmp_path=tmp_path)
+    plan = CalculationsTab._restart_plan(stub, child)
+    assert plan.kind == "scratch"
