@@ -42,10 +42,22 @@ CHUNK = 1 << 20             # whole-file scan in 1 MB pieces
 
 # Counted over the WHOLE .out (the tail alone would undercount a long run).
 _COUNTED = (("opt_cycles", b"GEOMETRY OPTIMIZATION CYCLE"),
+            ("opt_converged", b"THE OPTIMIZATION HAS CONVERGED"),
             ("scan_steps", b"RELAXED SURFACE SCAN STEP"),
             ("final_energies", b"FINAL SINGLE POINT ENERGY"),
             ("terminated_normally", b"ORCA TERMINATED NORMALLY"))
 _OVERLAP = max(len(p) for _, p in _COUNTED)
+
+# A relaxed-scan step's banner and the coordinate it sets, e.g.
+#   *               RELAXED SURFACE SCAN STEP   3               *
+#   *                                                           *
+#   *           Angle (  0,   1,   2)  : 125.00000000           *
+_SCAN_STEP = re.compile(
+    rb"RELAXED SURFACE SCAN STEP\s+(\d+)[^\n]*\n[^\n]*\n\s*\*\s*([^*\n]*?)\s*\*")
+_KEEP = 512     # bytes carried from one chunk to the next: a whole scan banner fits
+
+# Input lines that define a scan or a constraint, e.g. "A 0 1 2 = 115, 160, 10".
+_SCAN_LINE = re.compile(r"^\{?\s*[badBAD]\s+\d+(\s+\d+)*\s*(=|[cC]\b)")
 
 # Lines worth showing from the end of an .out: ORCA's own error wording, and
 # what MPI / the system print when a process dies. Over-inclusive on purpose:
@@ -68,8 +80,8 @@ class CalcInfo(object):
     """What the app knows about one calculation; no file access needed."""
 
     def __init__(self, label, job_id, app_state, rundir_abs, molecule=None,
-                 out_path=None, err_path=None, inp_path=None, extra=None):
-        # type: (str, str, str, str, Optional[str], Optional[str], Optional[str], Optional[str], Optional[List[Tuple[str, str]]]) -> None
+                 out_path=None, err_path=None, inp_path=None, extra=None, details=True):
+        # type: (str, str, str, str, Optional[str], Optional[str], Optional[str], Optional[str], Optional[List[Tuple[str, str]]], bool) -> None
         self.label = label                # e.g. "FREQ pb_syn_anion"
         self.job_id = job_id or ""
         self.app_state = app_state        # the State column's text
@@ -79,6 +91,9 @@ class CalcInfo(object):
         self.err_path = err_path
         self.inp_path = inp_path
         self.extra = list(extra or [])    # (name, value) lines, e.g. the geometry spec
+        # False: one line in the overview only, no files read (a finished or
+        # never-submitted calc in the status report).
+        self.details = details
 
 
 # ----------------------------------------------------------------- formatting
@@ -180,6 +195,7 @@ def scan_out(path):
         return facts
     facts.update(exists=True, size=st.st_size, mtime=st.st_mtime)
     counts = dict((k, 0) for k, _ in _COUNTED)
+    last_step = None
     nul = 0
     first_nul = None
     offset = 0
@@ -198,7 +214,12 @@ def scan_out(path):
                 for key, pat in _COUNTED:
                     # occurrences wholly inside `prev` were counted last time
                     counts[key] += joined.count(pat) - prev.count(pat)
-                prev = joined[-(_OVERLAP - 1):]
+                m = None
+                for m in _SCAN_STEP.finditer(joined):
+                    pass                # the last banner; one seen again in `prev` is the same
+                if m is not None:
+                    last_step = (int(m.group(1)), m.group(2).decode("ascii", "replace"))
+                prev = joined[-_KEEP:]
                 offset += len(chunk)
             f.seek(max(0, offset - TAIL_BYTES))
             tail = f.read()
@@ -209,6 +230,7 @@ def scan_out(path):
     facts["first_nul"] = first_nul
     facts["trailing_nul"] = len(tail) - len(tail.rstrip(b"\0"))
     facts["counts"] = counts
+    facts["last_scan_step"] = last_step
     text = _decode(tail)
     if offset > TAIL_BYTES:
         text = text.split("\n", 1)[-1]      # drop the cut first line
@@ -217,7 +239,31 @@ def scan_out(path):
     facts["has_error"] = parsed.get("has_error", False)
     facts["error_lines"] = _error_lines(text)
     facts["tail"] = _last_lines(text, TAIL_LINES)
+    facts["last_geometry"] = last_geometry(text.replace("\x00", ""))
     return facts
+
+
+_ATOM_ROW = re.compile(r"^\s*[A-Z][a-z]?\s+-?\d+\.\d+\s+-?\d+\.\d+\s+-?\d+\.\d+\s*$")
+
+
+def last_geometry(text):
+    # type: (str) -> Optional[Dict]
+    """The last "CARTESIAN COORDINATES (ANGSTROEM)" block in `text`: how many
+    atoms it lists and whether it is whole (a blank line follows it), i.e.
+    whether a restart could take its geometry from the .out. None if absent."""
+    at = text.rfind("CARTESIAN COORDINATES (ANGSTROEM)")
+    if at < 0:
+        return None
+    # Past the header and its dashes. The last piece is whatever follows the
+    # final newline: the file ends there, so it cannot be the closing blank line.
+    lines = text[at:].split("\n")[2:-1]
+    atoms = 0
+    for ln in lines:
+        if _ATOM_ROW.match(ln):
+            atoms += 1
+            continue
+        return {"atoms": atoms, "complete": atoms > 0 and not ln.strip()}
+    return {"atoms": atoms, "complete": False}  # the file ends inside the block
 
 
 def _error_lines(text):
@@ -303,7 +349,9 @@ def input_settings(inp_path):
         low = s.lower()
         if s.startswith("!") or "nprocs" in low or "maxcore" in low or low.startswith("%pal"):
             keep.append(s)
-    return keep[:8]
+        elif low.startswith("scan") or _SCAN_LINE.match(s):
+            keep.append(s)                    # what a scan restart has to change
+    return keep[:12]
 
 
 # -------------------------------------------------------------------- report
@@ -341,9 +389,14 @@ def collect(calcs, run=None, progress=None):
     sacct records, sacct problem)."""
     records, problem = query_sacct([c.job_id for c in calcs], run=run)
     facts = []
-    for i, c in enumerate(calcs):
+    i = 0
+    for c in calcs:
+        if not c.details:
+            facts.append({"calc": c})         # one overview line, no files read
+            continue
         if progress is not None and progress(i, c.label):
             break
+        i += 1
         folder = list_folder(c.rundir_abs)
         resume = []
         if folder is not None and c.molecule:
@@ -369,15 +422,21 @@ def collect(calcs, run=None, progress=None):
 
 
 def build_report(facts, records, problem, project_path=None, app_version="?",
-                 host=None, now=None):
-    # type: (List[Dict], Dict, Optional[str], Optional[str], str, Optional[str], Optional[float]) -> str
-    """The report as plain text."""
+                 host=None, now=None, title="failure report"):
+    # type: (List[Dict], Dict, Optional[str], Optional[str], str, Optional[str], Optional[float], str) -> str
+    """The report as plain text. Calcs collected with details=False get their
+    overview line only."""
     host = host or socket.gethostname()
+    detailed = [f for f in facts if f["calc"].details]
     L = []
-    L.append("Orcastrator {} - failure report".format(app_version))
+    L.append("Orcastrator {} - {}".format(app_version, title))
     L.append("generated {} on {}".format(fmt_time(now if now is not None else time.time()), host))
     L.append("project: {}".format(project_path or "(unsaved)"))
-    L.append("calculations in this report: {}".format(len(facts)))
+    if len(detailed) == len(facts):
+        L.append("calculations in this report: {}".format(len(facts)))
+    else:
+        L.append("calculations in this report: {}, {} of them in detail (submitted, "
+                 "not finished)".format(len(facts), len(detailed)))
     if problem:
         L.append("SLURM accounting: {}".format(problem))
     L.append("")
@@ -390,12 +449,12 @@ def build_report(facts, records, problem, project_path=None, app_version="?",
     L.append("SLURM start:        {}".format(_range([(j or {}).get("Start") for j in jobs])))
     L.append("SLURM end:          {}".format(_range([(j or {}).get("End") for j in jobs])))
     L.append(".out last written:  {}".format(
-        _range([f["out"].get("mtime") for f in facts], fmt_time)))
+        _range([f["out"].get("mtime") for f in detailed], fmt_time)))
     L.append("nodes:              {}".format(
         ", ".join(sorted({(j or {}).get("NodeList") for j in jobs} - {None, ""})) or "-"))
-    with_nul = [f for f in facts if f["out"].get("nul_bytes")]
-    L.append(".out with zero bytes: {} of {}".format(len(with_nul), len(facts)))
-    no_out = [f for f in facts if not f["out"].get("exists")]
+    with_nul = [f for f in detailed if f["out"].get("nul_bytes")]
+    L.append(".out with zero bytes: {} of {}".format(len(with_nul), len(detailed)))
+    no_out = [f for f in detailed if not f["out"].get("exists")]
     if no_out:
         L.append("no .out at all:     {}".format(len(no_out)))
     L.append("")
@@ -403,8 +462,10 @@ def build_report(facts, records, problem, project_path=None, app_version="?",
     L.append("== One line per calculation ==")
     width = max([len(f["calc"].label) for f in facts] + [10])
     for f, j in zip(facts, jobs):
-        c, out = f["calc"], f["out"]
-        if out.get("exists"):
+        c, out = f["calc"], f.get("out", {})
+        if not c.details:
+            o = "-"
+        elif out.get("exists"):
             o = ".out {}, written {}".format(human_size(out.get("size")), fmt_time(out.get("mtime")))
             if out.get("nul_bytes"):
                 o += ", {} zero bytes".format(out["nul_bytes"])
@@ -416,7 +477,7 @@ def build_report(facts, records, problem, project_path=None, app_version="?",
             (j or {}).get("End") or "?", o))
     L.append("")
 
-    for f in facts:
+    for f in detailed:
         L.extend(_calc_section(f, records.get(f["calc"].job_id)))
         L.append("")
     return "\n".join(L).rstrip() + "\n"
@@ -432,11 +493,31 @@ def _progress_text(out):
         parts.append("{} optimisation cycle(s)".format(k["opt_cycles"]))
     if k["scan_steps"]:
         parts.append("{} relaxed-scan step(s) started".format(k["scan_steps"]))
+    if k.get("opt_converged"):
+        parts.append("{} converged optimisation(s)".format(k["opt_converged"]))
     parts.append("{} finished SCF(s)".format(k["final_energies"]))
     if out.get("last_scf_iterations"):
         parts.append("the last SCF printed {} iteration(s)".format(out["last_scf_iterations"]))
     parts.append("ORCA TERMINATED NORMALLY: {}".format("yes" if k["terminated_normally"] else "no"))
     return "; ".join(parts)
+
+
+def _restart_facts(out):
+    # type: (Dict) -> List[str]
+    """What in the .out a restart could start from."""
+    L = []
+    step = out.get("last_scan_step")
+    if step:
+        done = out["counts"].get("opt_converged", 0)
+        L.append("scan: step {} ({}) was the last to start; {} scan point(s) "
+                 "converged".format(step[0], step[1] or "?", done))
+    geo = out.get("last_geometry")
+    if geo is None:
+        L.append("last geometry in the .out: none in the last {} KB".format(TAIL_BYTES // 1024))
+    else:
+        L.append("last geometry in the .out: {} atoms, {}".format(
+            geo["atoms"], "complete" if geo["complete"] else "CUT OFF"))
+    return L
 
 
 def _calc_section(f, rec):
@@ -469,6 +550,7 @@ def _calc_section(f, rec):
         L.append(".out: {}, {}, last written {}".format(
             os.path.basename(out["path"]), human_size(out["size"]), fmt_time(out["mtime"])))
         L.append("  progress: " + _progress_text(out))
+        L.extend("  " + ln for ln in _restart_facts(out))
         if out["nul_bytes"]:
             size = out["size"] or 1
             L.append("  ZERO BYTES: {} in the file, the first at byte {} ({:.0f}% into it)"

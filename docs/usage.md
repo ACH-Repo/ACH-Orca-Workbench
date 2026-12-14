@@ -21,6 +21,12 @@ calculation — draw a molecule, pick a level of theory, run it, read the result
 
 ## When calculations fail
 
+**Status report...** on the Calculations tab's button bar reports on every
+calculation in the project. Each calc gets one line with its state here and in
+SLURM. Each submitted calc that has not finished (queued, running,
+interrupted, error) also gets the full section described below. Finished and
+never-submitted calcs get their line only, so the report stays readable.
+
 Right-click in the Calculations tab and choose **Failure report (N failed)...**
 for the failed calcs among the selected rows, or **Failure report for all N
 failed calcs...** for the whole project. A calc counts as failed when it was
@@ -36,7 +42,18 @@ submitted and stopped without finishing: its state reads "error in output" or
   open the file;
 - the last lines of the job's `.err` file;
 - what is in the run folder, and whether orbitals (`.gbw`) or a trajectory
-  are there.
+  are there;
+- what a restart could start from in the output itself: how many
+  optimisations (for a relaxed scan: scan points) converged, which scan step
+  was running and at which coordinate value, and whether the last geometry
+  printed near the end is complete. The input's scan and constraint lines are
+  listed too.
+
+The default job script runs ORCA in the node's own `/scratch` and copies the
+files back to the run folder when the job ends. A power cut or node failure
+ends the job without that copy, so the orbitals, trajectories and scan files
+are usually lost. The output, which is written to the run folder as ORCA
+goes, is then the only record of how far the calculation got.
 
 An overview at the top shows whether the failures share a cause, for example
 the same end time or the same nodes. **Save as...** writes the report to a

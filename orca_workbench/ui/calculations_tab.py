@@ -269,6 +269,13 @@ class CalculationsTab(ttk.Frame):
         b_status.pack(side=tk.RIGHT, padx=2)
         b_detect = ttk.Button(bar, text="Detect jobs", command=self.on_detect_jobs)
         b_detect.pack(side=tk.RIGHT, padx=2)
+        b_report = ttk.Button(bar, text="Status report...", command=self.on_status_report)
+        b_report.pack(side=tk.RIGHT, padx=2)
+        tip(b_report, "A text report on every calculation: one line each with its state "
+                      "here and in SLURM (sacct), and, for each submitted calc that has not "
+                      "finished, what its .out, .err and run folder hold - how far it got, "
+                      "zero bytes, error lines, the last scan step and geometry a restart "
+                      "could start from. Read-only; Save as... or Copy to send it on.")
         tip(b_detect, "Reconnect calcs that were submitted outside the app (e.g. via "
                       "submit_all.sh): recover each job's SLURM id from its output files "
                       "and from squeue, so status and result-harvest work again. Safe to "
@@ -2949,15 +2956,35 @@ class CalculationsTab(ttk.Frame):
                 out.append(c)
         return out
 
+    def on_status_report(self):
+        """Every calc in one report: an overview line each, and the full
+        failure-report section for each submitted calc that has not finished
+        (queued, running, interrupted, error). Changes nothing."""
+        calcs = list(self.app.project.planned_calcs)
+        if not calcs:
+            self.app.set_status("No calculations in this project yet.")
+            return
+        if not self._status_known:
+            self.on_refresh_status()      # states from squeue, not from the last save
+        details = [bool(c.job_id) and not self._own_state(c)[2] for c in calcs]
+        self._show_report(calcs, details, "status report", "status_report")
+
     def _failure_report(self, calcs):
         """Collect everything on record about `calcs` (core/failure_report.py)
         and show it in a window with Save as... / Copy. Changes nothing."""
+        self._show_report(calcs, [True] * len(calcs), "failure report", "failure_report")
+
+    def _show_report(self, calcs, details, title, save_prefix):
         import orca_workbench
         from orca_workbench.core import failure_report as fr_mod
         from orca_workbench.ui.text_report import TextReportWindow
         root = self.app.project.root()
         infos = []
-        for c in calcs:
+        for c, detail in zip(calcs, details):
+            if not detail:                # an overview line only: no file lookups
+                infos.append(fr_mod.CalcInfo(self._short(c), c.job_id, self._own_state(c)[0],
+                                             None, details=False))
+                continue
             rundir_abs = os.path.normpath(os.path.join(root, c.rundir)) if c.rundir else None
             extra = []
             spec = getattr(c, "geom_spec", None)
@@ -2974,7 +3001,8 @@ class CalculationsTab(ttk.Frame):
                                                      c.job_id),
                 inp_path=os.path.join(root, c.inp_path) if c.inp_path else None,
                 extra=extra))
-        pd = ProgressDialog(self, "Failure report", total=len(infos) + 1)
+        n_detail = sum(1 for i in infos if i.details)
+        pd = ProgressDialog(self, title.capitalize(), total=n_detail + 1)
         pd.step("Asking SLURM for the jobs' records (sacct)...")
 
         def progress(_i, label):
@@ -2985,17 +3013,18 @@ class CalculationsTab(ttk.Frame):
             facts, records, problem = fr_mod.collect(infos, progress=progress)
             text = fr_mod.build_report(
                 facts, records, problem, project_path=self.app.project.path,
-                app_version=getattr(orca_workbench, "__version__", "?"))
+                app_version=getattr(orca_workbench, "__version__", "?"), title=title)
         finally:
             pd.close()
         stamp = time.strftime("%Y%m%d-%H%M")
         note = "Read-only: nothing was changed."
-        if len(facts) < len(infos):
-            note = "Stopped early: {} of {} calcs read.".format(len(facts), len(infos))
-        TextReportWindow(self, "Failure report - {} calc(s)".format(len(facts)), text,
-                         save_dir=root, save_name="failure_report_{}.txt".format(stamp),
+        read = sum(1 for f in facts if f["calc"].details)
+        if read < n_detail:
+            note = "Stopped early: {} of {} calcs read.".format(read, n_detail)
+        TextReportWindow(self, "{} - {} calc(s)".format(title.capitalize(), len(facts)), text,
+                         save_dir=root, save_name="{}_{}.txt".format(save_prefix, stamp),
                          note=note)
-        self._log("Failure report: {} calc(s).".format(len(facts)))
+        self._log("{}: {} calc(s), {} in detail.".format(title.capitalize(), len(facts), read))
 
     def _open_live(self, calc):
         op = self._out_path(calc)

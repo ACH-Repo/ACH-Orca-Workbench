@@ -1062,7 +1062,25 @@ off the core path and gracefully degradable.
   actually happened: an OPT restarted from its last geometry (`_trj.xyz` if it
   was copied back, else the last coordinates in the .out) and from its own
   `.gbw` (copied to another name: ORCA must not read and write the same file);
-  a relaxed scan restarted from its last finished step. Also open: on the
+  a relaxed scan restarted from its last finished step.
+  **Status report** (2026-12-14, after Christian asked "when are we addressing
+  the fundamental point"): a "Status report..." button on the main bar,
+  `on_status_report` -> `_show_report` (shared with the right-click failure
+  report). Every calc gets an overview line; submitted-and-unfinished ones get
+  the full section (`CalcInfo(details=False)` = line only, no file reads).
+  Each section now says what a restart can start from: converged
+  optimisations (`opt_converged`), the last scan step and its coordinate
+  (`last_scan_step`, regex over the whole file with a 512-byte carry-over),
+  whether the last "CARTESIAN COORDINATES (ANGSTROEM)" block in the tail is
+  whole (`last_geometry`), and the input's scan/constraint lines. Checked on
+  the real Zn_bc_Deacon scan outputs (0.2 s per 20 MB file).
+  KEY FACT for the resume design: `data/slurm_template.sh` runs ORCA in
+  node-local `/scratch/$SLURM_JOB_ID` and copies back only in `finalize_job`
+  (on exit or a trapped signal). A power cut runs neither, so `.gbw`, `_trj.xyz`
+  and scan files are normally LOST; only the streamed `.out`, the `.err` and the
+  input are in the run folder. A resume must take its geometry from the .out.
+  Separately worth asking Christian: a periodic copy-back in the template
+  (e.g. every 15 min) so the next outage loses less. Also open: on the
   cluster, "Open output (.out)" did nothing useful for the failed calcs,
   although the menu entry is there and the progress plot reads the same file.
   Suspected: zero bytes left by the outage, which the report now shows.

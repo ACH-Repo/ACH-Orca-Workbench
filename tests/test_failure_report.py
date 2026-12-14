@@ -214,3 +214,71 @@ def test_human_size():
     assert FR.human_size(2048) == "2.0 KB"
     assert FR.human_size(5 * 1024 ** 3) == "5.0 GB"
     assert FR.human_size(None) == "?"
+
+
+# ------------------------------------------------------- what a restart can use
+
+SCAN_STEP = ("         *               RELAXED SURFACE SCAN STEP   {}               *\n"
+             "         *                                                           *\n"
+             "         *           Angle (  0,   1,   2)  : {:.8f}           *\n"
+             "         *************************************************************\n")
+GEOMETRY = ("---------------------------------\n"
+            "CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "---------------------------------\n"
+            "  Zn     0.000000    0.000000    0.000000\n"
+            "  O      1.950000    0.000000    0.000000\n"
+            "  C      2.600000    1.100000   -0.200000\n")
+
+
+def test_scan_out_finds_the_last_scan_step_and_converged_points(tmp_path, monkeypatch):
+    monkeypatch.setattr(FR, "CHUNK", 97)         # banners straddle chunk boundaries
+    text = ""
+    for n, angle in ((1, 115.0), (2, 120.0), (3, 125.0)):
+        text += SCAN_STEP.format(n, angle) + "GEOMETRY OPTIMIZATION CYCLE 1\n" + GEOMETRY + "\n"
+        if n < 3:
+            text += "                    ***        THE OPTIMIZATION HAS CONVERGED     ***\n"
+    p = tmp_path / "scan.out"
+    p.write_bytes(text.encode() + b"\0" * 300)   # the power cut's zero bytes
+    f = FR.scan_out(str(p))
+    assert f["counts"]["scan_steps"] == 3 and f["counts"]["opt_converged"] == 2
+    assert f["last_scan_step"] == (3, "Angle (  0,   1,   2)  : 125.00000000")
+    assert f["last_geometry"] == {"atoms": 3, "complete": True}
+    lines = FR._restart_facts(f)
+    assert lines == ["scan: step 3 (Angle (  0,   1,   2)  : 125.00000000) was the last "
+                     "to start; 2 scan point(s) converged",
+                     "last geometry in the .out: 3 atoms, complete"]
+
+
+def test_last_geometry_cut_off_or_missing():
+    assert FR.last_geometry("nothing here") is None
+    assert FR.last_geometry(GEOMETRY) == {"atoms": 3, "complete": False}   # file ends in it
+    half = GEOMETRY + "  C      2.6000"
+    assert FR.last_geometry(half) == {"atoms": 3, "complete": False}
+    assert FR.last_geometry(GEOMETRY + "\nlater text") == {"atoms": 3, "complete": True}
+
+
+def test_input_settings_keeps_the_scan_definition(tmp_path):
+    p = tmp_path / "s.inp"
+    p.write_text("! XTB Opt\n%geom\n  Scan\n    A 0 1 2 = 115, 160, 10\n  end\n"
+                 "  Constraints\n    { B 0 1 C }\n  end\nend\n* xyz -3 1\nZn 0 0 0\n*\n")
+    assert FR.input_settings(str(p)) == ["! XTB Opt", "Scan", "A 0 1 2 = 115, 160, 10",
+                                         "{ B 0 1 C }"]
+
+
+def test_status_report_lists_every_calc_and_details_the_unfinished(tmp_path):
+    calcs = _two_calcs(tmp_path)
+    done = FR.CalcInfo("OPT pb_syn_anion", "41059700", "done - terminated normally",
+                       "/nowhere", details=False)
+    never = FR.CalcInfo("SP pb_anti_anion", "", "planned", None, details=False)
+    steps = []
+    facts, rec, problem = FR.collect([done] + calcs + [never], run=_run_with(SACCT),
+                                     progress=lambda i, label: steps.append((i, label)))
+    assert steps == [(0, "FREQ pb_syn_anion"), (1, "FREQ pb_anti_anion")]
+    text = FR.build_report(facts, rec, problem, host="gw02", now=0, title="status report")
+    assert text.startswith("Orcastrator ? - status report\n")
+    assert "calculations in this report: 4, 2 of them in detail" in text
+    assert "state in the app:" in text and "planned x1" in text
+    assert ".out with zero bytes: 1 of 2" in text
+    assert "OPT pb_syn_anion" in text and "SP pb_anti_anion" in text       # overview lines
+    assert "== OPT pb_syn_anion" not in text and "== SP pb_anti_anion" not in text
+    assert "== FREQ pb_syn_anion (job 41059763) ==" in text
