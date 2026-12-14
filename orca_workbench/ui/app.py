@@ -1153,6 +1153,29 @@ class App(object):
         return True             # No — discard and continue
 
 
+# Orcastrator's own taskbar identity on Windows (the panels' pattern: "ACH." +
+# the app's name). Without it Windows files the window under its process,
+# pythonw.exe, and borrows the icon of any shortcut that starts that same
+# pythonw.exe - on Christian's PC, Triplot's (2026-12-14).
+WINDOWS_APP_ID = "ACH." + APP_NAME
+
+
+def _set_windows_taskbar_id(platform=None, shell32=None):
+    # type: (Optional[str], object) -> bool
+    """Name this process's taskbar identity before any window exists. Returns
+    whether it was set; a no-op off Windows."""
+    if (platform or sys.platform) != "win32":
+        return False
+    try:
+        if shell32 is None:
+            import ctypes
+            shell32 = ctypes.windll.shell32
+        shell32.SetCurrentProcessExplicitAppUserModelID(WINDOWS_APP_ID)
+        return True
+    except Exception:
+        return False
+
+
 def _enable_windows_dpi_awareness():
     """On Windows, declare the process DPI-aware *before* the Tk window exists.
 
@@ -1396,6 +1419,7 @@ def _scale_named_fonts(root, mult):
 def main(project_path=None):
     # type: (Optional[str]) -> None
     _enable_windows_dpi_awareness()
+    _set_windows_taskbar_id()
     procs.note("connecting to the display {}".format(os.environ.get("DISPLAY", "")))
     root = tk.Tk()
     _apply_ui_scaling(root)

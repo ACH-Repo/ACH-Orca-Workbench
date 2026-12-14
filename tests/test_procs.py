@@ -286,3 +286,16 @@ def test_both_commands_are_declared():
     assert 'orca-workbench = "orca_workbench.__main__:_cli"' in text
     gui = text.split("[project.gui-scripts]", 1)[1].split("[", 1)[0]
     assert 'orca-workbench-gui = "orca_workbench.__main__:_gui"' in gui
+
+
+# ------------------------------------------------------------ taskbar identity
+
+def test_windows_taskbar_id_is_orcastrators_own():
+    from orca_workbench.ui import app as appmod
+    seen = []
+    shell32 = type("S", (), {"SetCurrentProcessExplicitAppUserModelID":
+                             staticmethod(seen.append)})()
+    assert appmod._set_windows_taskbar_id("win32", shell32) is True
+    assert seen == ["ACH.Orcastrator"]
+    assert appmod._set_windows_taskbar_id("linux", shell32) is False
+    assert seen == ["ACH.Orcastrator"]

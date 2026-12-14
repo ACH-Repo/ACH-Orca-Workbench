@@ -1068,6 +1068,14 @@ off the core path and gracefully degradable.
   `.orcast` opening it. Set the shortcut's working folder to a projects folder,
   because the autosave `tempsave.orcast` is written to the working folder.
   No design is settled for the picture.
+  Already done (2026-12-14): the process names its own Windows taskbar
+  identity, `ACH.Orcastrator` (`ui/app.py` `WINDOWS_APP_ID`, set in `main()`
+  before the Tk window exists). Before that, Windows filed Orcastrator under
+  pythonw.exe and showed the icon of Triplot's Start Menu shortcut, which
+  starts `C:\Program Files\Python310\pythonw.exe -m dscpanel` (Triplot is
+  run from its source folder there, so it has no `triplot-gui.exe`). Until
+  the icon exists, the taskbar shows Tk's default. A Start Menu shortcut made
+  later should carry the same id, or Windows will not tie it to the window.
 - **PRE-OPTIMISED RELAXED SCAN FROM MoloM -> N SEPARATE ORCA JOBS.** Christian,
   2026-09-09: "If I do a relaxed Scan in ORCA, doesn't it make sense to do a
   relaxed, preoptimized scan in MoloM and then do separate calculations on the
