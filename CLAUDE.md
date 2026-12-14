@@ -979,6 +979,18 @@ off the core path and gracefully degradable.
   `DISPLAY` (so the Tk error shows in the terminal). `pythonw -m
   orca_workbench` / `pyw -m orca_workbench` (no stdout) also goes through `_gui`.
   `core/procs.py`, `tests/test_procs.py`.
+  **Log mode** (2026-12-14). First try on the gateway: `orca-workbench-gui
+  Zn_bc_Deacon.orcast` showed no window for ~3 minutes and the log held only
+  the header lines (the detached child block-buffered its output). Now the
+  child gets `ORCA_WORKBENCH_LOG` and `PYTHONUNBUFFERED=1`; in log mode `_cli`
+  arms `faulthandler` (native crashes -> traceback in the log; Linux `kill
+  -USR1 <pid>` -> where every thread is) and `procs.note()` writes
+  time-stamped start-up steps (display, window, project read, recipes, tabs,
+  squeue, workflow view, window up, start-up prompts). The header also names
+  the folder. The same project copy opens in ~1 s on Windows, so the 3 minutes
+  are cluster-side (suspects: squeue after the outage, /work); WAITING for the
+  log of a start with these lines. If a start-up step stays slow, also
+  consider opening the project after the window is shown.
 - **Right-click menu: spectrum plots only when there is something to plot**
   (1.7.0, same branch). Christian, 2026-12-14: greyed-out entries "will only
   clutter the screen the more plot types are added ... except for IR because it

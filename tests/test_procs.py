@@ -19,6 +19,16 @@ from orca_workbench.core import procs
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+@pytest.fixture(autouse=True)
+def _no_log_mode_leaks():
+    """give_output_a_home sets LOG_ENV in os.environ (as it must); undo it."""
+    old = os.environ.pop(procs.LOG_ENV, None)
+    yield
+    os.environ.pop(procs.LOG_ENV, None)
+    if old is not None:
+        os.environ[procs.LOG_ENV] = old
+
+
 # --------------------------------------------------------------------- hidden()
 
 def test_hidden_on_windows_asks_for_no_console_window():
@@ -111,6 +121,61 @@ def test_start_detached_gets_its_own_session_and_no_terminal():
     assert seen["kw"]["start_new_session"] is True
     assert seen["kw"]["stdin"] is subprocess.DEVNULL
     assert seen["kw"]["stdout"] is log and seen["kw"]["stderr"] is log
+    # the child knows its output is the log, and writes it unbuffered
+    assert seen["kw"]["env"][procs.LOG_ENV]
+    assert seen["kw"]["env"]["PYTHONUNBUFFERED"] == "1"
+    assert procs.LOG_ENV not in os.environ          # set for the child only
+
+
+def test_open_log_names_the_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    fh = procs.open_log(["x.orcast"], path=str(tmp_path / "a.log"))
+    fh.close()
+    assert "in folder: {}".format(str(tmp_path)) in open(str(tmp_path / "a.log")).read()
+
+
+def test_notes_go_to_the_log_only_in_log_mode(monkeypatch):
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.delenv(procs.LOG_ENV, raising=False)
+    procs.note("opening project")
+    assert err.getvalue() == ""
+    monkeypatch.setenv(procs.LOG_ENV, "/home/u/.orca_workbench.log")
+    procs.note("opening project")
+    assert err.getvalue().endswith("  opening project\n")
+
+
+def test_crash_log_writes_to_the_log_and_answers_usr1(monkeypatch):
+    import faulthandler
+    calls = []
+    monkeypatch.setattr(faulthandler, "enable", lambda **kw: calls.append(("enable", kw)))
+    monkeypatch.setattr(faulthandler, "register",
+                        lambda sig, **kw: calls.append(("register", sig, kw)), raising=False)
+    monkeypatch.setattr(procs.signal, "SIGUSR1", 10, raising=False)
+    log = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", log)
+    assert procs.arm_crash_log() is True
+    assert calls[0] == ("enable", {"file": log, "all_threads": True})
+    assert calls[1] == ("register", 10, {"file": log, "all_threads": True})
+
+
+def test_crash_log_without_a_real_file_is_skipped(monkeypatch):
+    import faulthandler
+
+    def no_fd(**kw):
+        raise ValueError("no fileno")
+    monkeypatch.setattr(faulthandler, "enable", no_fd)
+    assert procs.arm_crash_log() is False
+
+
+def test_a_pythonw_start_enters_log_mode(monkeypatch):
+    buf = io.StringIO()
+    buf.name = "the.log"
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.delenv(procs.LOG_ENV, raising=False)
+    procs.give_output_a_home([], opener=lambda argv: buf)
+    assert procs.in_log_mode() and os.environ[procs.LOG_ENV] == "the.log"
 
 
 # --------------------------------------------------------------------- _gui()

@@ -22,10 +22,18 @@ windowed entry and uses this module.
   same log, and gives the prompt back - the terminal can then be closed
   without taking the app with it.
 
+When output goes to the log there is no terminal to watch, so a window that
+never appears must still leave a trace (Christian, 2026-12-14: a project start
+on the gateway showed no window and the log held only its header line). In
+that "log mode" (`LOG_ENV` set) the process writes its output unbuffered,
+records native crashes and, on Linux, `kill -USR1 <pid>` writes where every
+thread is; `note()` lines mark how far start-up got.
+
 UI-free; I/O is the log file and `subprocess`, both replaceable in tests.
 """
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -35,6 +43,8 @@ from typing import Dict, List, Optional
 CREATE_NO_WINDOW = 0x08000000
 
 LOG_NAME = ".orca_workbench.log"
+# Set in the environment of a process whose output goes to the log.
+LOG_ENV = "ORCA_WORKBENCH_LOG"
 LOG_MAX_BYTES = 1000000   # past this, the log starts over and one old copy is kept
 
 
@@ -68,10 +78,17 @@ def open_log(argv=None, path=None, max_bytes=LOG_MAX_BYTES):
         from orca_workbench import APP_NAME, __version__
     except Exception:          # pragma: no cover - the package is importable
         APP_NAME, __version__ = "Orcastrator", "?"
-    fh.write("\n=== {} {} started {}  argv: {}\n".format(
+    fh.write("\n=== {} {} started {}  argv: {}\n    in folder: {}\n".format(
         APP_NAME, __version__, time.strftime("%Y-%m-%d %H:%M:%S"),
-        " ".join(argv if argv is not None else sys.argv[1:]) or "(none)"))
+        " ".join(argv if argv is not None else sys.argv[1:]) or "(none)", _cwd()))
     return fh
+
+
+def _cwd():
+    try:
+        return os.getcwd()
+    except OSError:
+        return "(unknown)"
 
 
 def give_output_a_home(argv=None, opener=None):
@@ -84,7 +101,48 @@ def give_output_a_home(argv=None, opener=None):
         sys.stdout = fh
     if sys.stderr is None:
         sys.stderr = fh
-    return getattr(fh, "name", None)
+    name = getattr(fh, "name", None)
+    os.environ[LOG_ENV] = name or "1"
+    return name
+
+
+def in_log_mode():
+    # type: () -> bool
+    """True when this process's output goes to the log, not a terminal."""
+    return bool(os.environ.get(LOG_ENV))
+
+
+def arm_crash_log():
+    # type: () -> bool
+    """In log mode: a native crash (a segfault in Tk, X or a chemistry
+    library) writes the Python traceback of every thread to the log, and on
+    Linux `kill -USR1 <pid>` writes where every thread is, without stopping
+    the app. Returns whether the crash record could be armed."""
+    import faulthandler
+    try:
+        faulthandler.enable(file=sys.stderr, all_threads=True)
+    except Exception:          # no real file behind stderr
+        return False
+    usr1 = getattr(signal, "SIGUSR1", None)
+    if usr1 is not None and hasattr(faulthandler, "register"):
+        try:
+            faulthandler.register(usr1, file=sys.stderr, all_threads=True)
+        except Exception:
+            pass
+    return True
+
+
+def note(message):
+    # type: (str) -> None
+    """In log mode, a time-stamped line in the log (how far start-up got).
+    Does nothing with a terminal, where the window or the shell shows it."""
+    if not in_log_mode():
+        return
+    try:
+        sys.stderr.write("{}  {}\n".format(time.strftime("%H:%M:%S"), message))
+        sys.stderr.flush()
+    except Exception:
+        pass
 
 
 def start_detached(cmd, log=None, popen=None):
@@ -93,6 +151,9 @@ def start_detached(cmd, log=None, popen=None):
     into the log, so closing the terminal it was started from does not end it.
     Returns the Popen object."""
     log = log if log is not None else open_log(cmd)
+    env = dict(os.environ)
+    env[LOG_ENV] = getattr(log, "name", None) or "1"
+    env["PYTHONUNBUFFERED"] = "1"      # output reaches the log as it happens
     return (popen or subprocess.Popen)(
         cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-        start_new_session=True, close_fds=True)
+        start_new_session=True, close_fds=True, env=env)

@@ -15,6 +15,7 @@ from typing import List, Optional
 from orca_workbench import APP_NAME, FORMER_NAME, __version__
 from orca_workbench.core import config as config_mod
 from orca_workbench.core import diagnostics as diag
+from orca_workbench.core import procs
 from orca_workbench.core import features
 from orca_workbench.core import theme as theme_mod
 from orca_workbench.core import inputs as inputs_mod
@@ -116,7 +117,9 @@ class App(object):
             diag.set_status_callback(self.set_status)
 
         if project_path:
+            procs.note("opening project {}".format(os.path.abspath(project_path)))
             self._open_project_path(project_path)
+            procs.note("project open")
         else:
             self._init_tempsave()
 
@@ -143,6 +146,7 @@ class App(object):
         path = os.path.abspath(os.path.join(os.getcwd(), TEMPSAVE_NAME))
         found = find_tempsave(os.getcwd())
         if found:
+            procs.note("asking: resume the unsaved session {}?".format(found))
             if messagebox.askyesno(
                     "Resume previous session?",
                     "An unsaved session was found in this folder:\n{}\n\n"
@@ -806,8 +810,11 @@ class App(object):
         try:
             self.project = load_project(path)
         except Exception as e:
+            procs.note("could not open {}: {}".format(path, e))
             messagebox.showerror("Open failed", "Could not open {}:\n{}".format(path, e))
             return
+        procs.note("project read: {} molecule(s), {} calc(s); updating the tabs".format(
+            len(self.project.molecules), len(self.project.planned_calcs)))
         # One-time migration: if this is an older project that still carries a
         # usermail and the user hasn't set one in config yet, adopt it (then it
         # lives in config from now on, out of project files).
@@ -816,17 +823,21 @@ class App(object):
             config_mod.set_value("usermail", self.usermail)
             self.email_var.set(self.usermail)
         with diag.timed("project:open"):
+            procs.note("reading recipes")
             self.reload_recipes()
+            procs.note("filling the tabs")
             self.refresh_all_tabs()
             # Re-evaluate job status so calcs left 'running' at last close are shown
             # as interrupted (local jobs and cluster jobs gone from the queue).
             # _ensure_tab builds the Calculations tab if it's still lazy (simple mode).
+            procs.note("checking job states (squeue)")
             try:
                 self._ensure_tab("calculations_tab").reconcile_after_load()
             except Exception:
                 pass
             # Refresh the Workflow view too, so node status + per-node result/plot
             # buttons appear straight away when reopening a project (no manual click).
+            procs.note("updating the workflow view")
             try:
                 wt = getattr(self, "workflow_tab", None)
                 if wt is not None:
@@ -1385,10 +1396,14 @@ def _scale_named_fonts(root, mult):
 def main(project_path=None):
     # type: (Optional[str]) -> None
     _enable_windows_dpi_awareness()
+    procs.note("connecting to the display {}".format(os.environ.get("DISPLAY", "")))
     root = tk.Tk()
     _apply_ui_scaling(root)
+    procs.note("building the window")
     App(root, project_path=project_path)
+    root.after(0, lambda: procs.note("window is up, waiting for input"))
     root.mainloop()
+    procs.note("window closed")
 
 
 if __name__ == "__main__":

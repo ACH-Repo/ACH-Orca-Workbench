@@ -93,6 +93,11 @@ def _print_usage():
 
 
 def _cli():
+    from orca_workbench.core import procs
+    if procs.in_log_mode():
+        procs.arm_crash_log()
+        procs.note("process {} running {} {}".format(
+            os.getpid(), sys.executable, " ".join(sys.argv[1:])))
     if "--help" in sys.argv or "-h" in sys.argv:
         _print_usage()
         sys.exit(0)
@@ -251,6 +256,7 @@ def _gui():
             sys.exit(1)
         print("Orcastrator is starting in its own window (pid {}). This terminal "
               "can be closed; messages go to {}".format(child.pid, procs.log_path()))
+        print("If no window appears, `tail ~/.orca_workbench.log` shows how far it got.")
         sys.exit(0)
     log = procs.give_output_a_home(argv)
     try:

@@ -139,6 +139,7 @@ class CalculationsTab(ttk.Frame):
             return
         if not pending:
             return
+        procs.note("asking: detect {} submitted job(s)?".format(len(pending)))
         if messagebox.askyesno(
                 "Detect submitted jobs?",
                 "{} calculation(s) look submitted (output files are on disk) but "
