@@ -2376,6 +2376,20 @@ class CalculationsTab(ttk.Frame):
                 menu.add_command(label="Open output (.out)  (no output yet)",
                                  state=tk.DISABLED)
 
+        # What is on record about calcs that did not finish (read-only).
+        failed_sel = self._failed_calcs(calcs)
+        failed_all = self._failed_calcs(self.app.project.planned_calcs)
+        if failed_sel or failed_all:
+            menu.add_separator()
+            if failed_sel:
+                menu.add_command(
+                    label="Failure report ({} failed)...".format(len(failed_sel)),
+                    command=lambda cs=list(failed_sel): self._failure_report(cs))
+            if len(failed_all) > len(failed_sel):
+                menu.add_command(
+                    label="Failure report for all {} failed calcs...".format(len(failed_all)),
+                    command=lambda cs=list(failed_all): self._failure_report(cs))
+
         # A still-RUNNING (or interrupted) OPT whose trajectory is already on
         # disk (local runs; cluster jobs stage on node /scratch until copyback):
         # view the current geometry without waiting for convergence.
@@ -2871,6 +2885,68 @@ class CalculationsTab(ttk.Frame):
         if not recipe or recipe.calctype.upper() != calctype:
             return False
         return self._own_state(calc)[2]  # done
+
+    # ---------------------------------------------------------- failure report
+
+    def _failed_calcs(self, calcs):
+        """Submitted calcs that stopped without finishing: "error in output" or
+        interrupted. Not queued/running ones, not finished ones."""
+        out = []
+        for c in calcs:
+            if c is None or not c.job_id:
+                continue
+            _label, tag, done, active = self._own_state(c)
+            if tag in ("error", "interrupted") and not done and not active:
+                out.append(c)
+        return out
+
+    def _failure_report(self, calcs):
+        """Collect everything on record about `calcs` (core/failure_report.py)
+        and show it in a window with Save as... / Copy. Changes nothing."""
+        import orca_workbench
+        from orca_workbench.core import failure_report as fr_mod
+        from orca_workbench.ui.text_report import TextReportWindow
+        root = self.app.project.root()
+        infos = []
+        for c in calcs:
+            rundir_abs = os.path.normpath(os.path.join(root, c.rundir)) if c.rundir else None
+            extra = []
+            spec = getattr(c, "geom_spec", None)
+            if spec:
+                extra.append(("geometry spec", geomspec_mod.describe(spec)))
+            if c.parent_id:
+                extra.append(("parent", self._short(self.app.project.calc_by_id(c.parent_id))
+                              or c.parent_id))
+            infos.append(fr_mod.CalcInfo(
+                self._short(c), c.job_id, self._own_state(c)[0], rundir_abs,
+                molecule=c.molecule_filename,
+                out_path=self._out_path(c),
+                err_path=slurm_runtime.find_err_file(rundir_abs, c.molecule_filename,
+                                                     c.job_id),
+                inp_path=os.path.join(root, c.inp_path) if c.inp_path else None,
+                extra=extra))
+        pd = ProgressDialog(self, "Failure report", total=len(infos) + 1)
+        pd.step("Asking SLURM for the jobs' records (sacct)...")
+
+        def progress(_i, label):
+            pd.step("Reading {}".format(label))
+            return pd.cancelled
+
+        try:
+            facts, records, problem = fr_mod.collect(infos, progress=progress)
+            text = fr_mod.build_report(
+                facts, records, problem, project_path=self.app.project.path,
+                app_version=getattr(orca_workbench, "__version__", "?"))
+        finally:
+            pd.close()
+        stamp = time.strftime("%Y%m%d-%H%M")
+        note = "Read-only: nothing was changed."
+        if len(facts) < len(infos):
+            note = "Stopped early: {} of {} calcs read.".format(len(facts), len(infos))
+        TextReportWindow(self, "Failure report - {} calc(s)".format(len(facts)), text,
+                         save_dir=root, save_name="failure_report_{}.txt".format(stamp),
+                         note=note)
+        self._log("Failure report: {} calc(s).".format(len(facts)))
 
     def _open_live(self, calc):
         op = self._out_path(calc)

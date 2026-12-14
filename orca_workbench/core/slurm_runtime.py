@@ -138,6 +138,25 @@ def find_output_file(rundir_abs, jobname, job_id):
     return None
 
 
+def find_err_file(rundir_abs, jobname, job_id):
+    # type: (str, str, str) -> Optional[str]
+    """Locate the SLURM .err (stderr) for a job: <rundir>/<jobname>-<jobid>.err
+    (#SBATCH --error=RUNDIR/%x-%j.err), else any *-<jobid>.err there."""
+    if not rundir_abs or not job_id:
+        return None
+    exact = os.path.join(rundir_abs, "{}-{}.err".format(jobname, job_id))
+    if os.path.isfile(exact):
+        return exact
+    try:
+        candidates = sorted(os.listdir(rundir_abs))
+    except OSError:
+        return None
+    for fn in candidates:
+        if fn.endswith("-{}.err".format(job_id)):
+            return os.path.join(rundir_abs, fn)
+    return None
+
+
 def query_name_map(user=None):
     # type: (Optional[str]) -> Optional[Dict[str, Tuple[str, str]]]
     """Return {job_name: (job_id, state)} for the user's queued/running jobs.

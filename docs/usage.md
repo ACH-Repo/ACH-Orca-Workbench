@@ -19,6 +19,29 @@ calculation — draw a molecule, pick a level of theory, run it, read the result
     substantially in future versions. Treat them as conveniences, not a stable
     API.
 
+## When calculations fail
+
+Right-click in the Calculations tab and choose **Failure report (N failed)...**
+for the failed calcs among the selected rows, or **Failure report for all N
+failed calcs...** for the whole project. A calc counts as failed when it was
+submitted and stopped without finishing: its state reads "error in output" or
+"interrupted". The report changes nothing. It gathers, for each calc:
+
+- SLURM's record of the job (`sacct`): its final state (for example NODE_FAIL,
+  TIMEOUT, OUT_OF_MEMORY, CANCELLED), exit code, run time, start, end and node;
+- how far the ORCA output got, ORCA's own error lines and the output's last
+  lines;
+- **zero bytes** in the output: a crashed node or file server can leave a run
+  of them where text was never written, and some text editors then refuse to
+  open the file;
+- the last lines of the job's `.err` file;
+- what is in the run folder, and whether orbitals (`.gbw`) or a trajectory
+  are there.
+
+An overview at the top shows whether the failures share a cause, for example
+the same end time or the same nodes. **Save as...** writes the report to a
+text file in the project folder; **Copy all** puts it on the clipboard.
+
 ## The Workflow tab, in brief
 
 Instead of clicking OPT → derive FREQ → check → derive NMR by hand, you draw the

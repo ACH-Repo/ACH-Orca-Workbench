@@ -988,6 +988,24 @@ off the core path and gracefully degradable.
   `SPECTRUM_KINDS`; `ALWAYS_SHOWN_SPECTRA` is the list of exceptions. The SCF
   energy bar chart is not a spectrum and keeps its greyed entry.
   `tests/test_spectrum_menu.py`.
+- **Failure report** (1.7.0, same branch). After a power outage on the cluster
+  (2026-12-12) Christian asked whether there is a report of what went wrong,
+  and how to resume single calcs; his decision, 2026-12-14: "Let's just do the
+  failure log first. Then I can run it, send you the results and maybe we will
+  have a better view of what is actually sensible to do here." Right-click >
+  **Failure report (N failed)...** for the selection, **... for all N failed
+  calcs...** for the project; failed = submitted, not running, state tag
+  `error` or `interrupted` (`_failed_calcs`). `core/failure_report.py` only
+  collects and formats: one `sacct -n -P` for all job ids (steps too: the batch
+  step's state and MaxRSS), a whole-file scan of each .out in 1 MB chunks
+  (zero bytes, opt cycles, scan steps, finished SCFs; markers that straddle a
+  chunk are counted once), error-looking lines and the last 30 lines from the
+  last 256 KB, the .err tail (`slurm_runtime.find_err_file`), the run folder
+  newest first and the files a resume could use, and the input's `!` / %pal /
+  %maxcore lines. Zero-byte runs are shown as `<N zero bytes>`. The window is
+  `ui/text_report.py` (read-only, Save as... into the project folder, Copy
+  all). `tests/test_failure_report.py`; tried in the real window with stand-in
+  jobs (sacct faked: not on the cluster).
 
 ## Open work / TODO
 - ~~Rename the package, command and PyPI name to Orcastrator too?~~ **DECIDED
@@ -1014,6 +1032,17 @@ off the core path and gracefully degradable.
   this package is importable. The environment-variable protocol
   (`MOLOM_ROUNDTRIP_FILE`, `MOLOM_GEOMSPEC_FILE`) is NOT part of the rename and
   must not change.
+- **Resume failed calcs, and the .out that will not open - WAITING for
+  Christian's failure reports** (2026-12-14). Today a failed calc is only
+  restarted from scratch (select, Build, Submit; or re-run the pipeline, which
+  re-arms only unfinished calcs). Candidates once the reports show what
+  actually happened: an OPT restarted from its last geometry (`_trj.xyz` if it
+  was copied back, else the last coordinates in the .out) and from its own
+  `.gbw` (copied to another name: ORCA must not read and write the same file);
+  a relaxed scan restarted from its last finished step. Also open: on the
+  cluster, "Open output (.out)" did nothing useful for the failed calcs,
+  although the menu entry is there and the progress plot reads the same file.
+  Suspected: zero bytes left by the outage, which the report now shows.
 - **An app icon for Orcastrator** (Christian, 2026-12-11: "put into todo's an
   icon"). There is none: the window, the taskbar and `orca-workbench-gui.exe`
   show Tk's and Python's default. Wanted: one source image in the package
