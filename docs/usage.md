@@ -55,6 +55,32 @@ ends the job without that copy, so the orbitals, trajectories and scan files
 are usually lost. The output, which is written to the run folder as ORCA
 goes, is then the only record of how far the calculation got.
 
+### Restarting from the output
+
+Right-click a failed calc and choose **Restart from the .out (N failed)...**,
+or **Restart all N failed calcs from the .out...**. What happens depends on
+what the output holds:
+
+- **An optimisation** starts again from the last complete geometry printed in
+  its output.
+- **A relaxed surface scan** over one coordinate keeps the points that
+  converged and continues from the step that was running, over the rest of its
+  range, from the last geometry printed. Before anything changes, each step in
+  the output is checked against the calc's scan settings; if they disagree,
+  the calc is not restarted. If one point is left, it runs as a constrained
+  optimisation. **Plot scan energy profile** later shows the kept points and the
+  new ones as one curve.
+- **Anything that never started an optimisation** (a FREQ, an SP, NMR) starts
+  again from the beginning with the same input.
+
+A window lists what will happen to each calc, and why any cannot be restarted
+(a scan over two coordinates, a scan that already finished, a job still in the
+queue). After **Restart N**, each calc's geometry is written next to the old
+output as `<molecule>.restart1.xyz` (`restart2`, ... for later restarts), the
+calc is rebuilt, and it waits for **Submit**. The old output stays in the run
+folder. It no longer counts as the calc's output: **Detect jobs** will not link
+the old job again, and the status report names each restart.
+
 An overview at the top shows whether the failures share a cause, for example
 the same end time or the same nodes. **Save as...** writes the report to a
 text file in the project folder; **Copy all** puts it on the clipboard.

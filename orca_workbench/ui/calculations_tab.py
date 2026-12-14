@@ -37,6 +37,7 @@ from orca_workbench.core import local_runner as local_runner_mod
 from orca_workbench.core import orca_parser
 from orca_workbench.core import orca_plot as orca_plot_mod
 from orca_workbench.core import provenance as provenance_mod
+from orca_workbench.core import restart as restart_mod
 from orca_workbench.core import slurm as slurm_mod
 from orca_workbench.core import slurm_runtime
 from orca_workbench.core import workflow as wf_mod
@@ -733,7 +734,8 @@ class CalculationsTab(ttk.Frame):
         if not calc.job_id or not calc.rundir:
             return None
         rundir_abs = os.path.join(self.app.project.root(), calc.rundir)
-        return slurm_runtime.find_output_file(rundir_abs, calc.molecule_filename, calc.job_id)
+        return slurm_runtime.find_output_file(rundir_abs, calc.molecule_filename, calc.job_id,
+                                              replaced=calc.replaced_job_ids())
 
     def _open_out_text(self, path):
         """Open an ORCA .out in the user's configured text editor (Settings > External
@@ -1231,13 +1233,17 @@ class CalculationsTab(ttk.Frame):
     # ------------------------------------------------------------- build
 
     def on_build(self):
+        self._build_calcs(self._selected_or_all())
+
+    def _build_calcs(self, targets):
+        # type: (List[PlannedCalc]) -> int
+        """Build `targets` (write .inp + .slurm). Returns how many were built."""
         self._log_clear()
         try:
             template = slurm_mod.load_template()
         except Exception as e:
             messagebox.showerror("Slurm template missing", str(e))
-            return
-        targets = self._selected_or_all()
+            return 0
         n_ok = n_skip = 0
         slurm_paths = []  # type: List[str]
         pd = ProgressDialog(self, "Building calculations", total=len(targets)) if targets else None
@@ -1294,6 +1300,7 @@ class CalculationsTab(ttk.Frame):
         self.app.mark_dirty()
         self.refresh()
         self.app.set_status("Build: {} ok, {} skipped.".format(n_ok, n_skip))
+        return n_ok
 
     def _build_one(self, calc, mol, recipe, slurm_template, xyz_ref=None, preamble=""):
         root = self.app.project.root()
@@ -2445,6 +2452,14 @@ class CalculationsTab(ttk.Frame):
                 menu.add_command(
                     label="Failure report for all {} failed calcs...".format(len(failed_all)),
                     command=lambda cs=list(failed_all): self._failure_report(cs))
+            if failed_sel:
+                menu.add_command(
+                    label="Restart from the .out ({} failed)...".format(len(failed_sel)),
+                    command=lambda cs=list(failed_sel): self._restart_from_out(cs))
+            if len(failed_all) > len(failed_sel):
+                menu.add_command(
+                    label="Restart all {} failed calcs from the .out...".format(len(failed_all)),
+                    command=lambda cs=list(failed_all): self._restart_from_out(cs))
 
         # A still-RUNNING (or interrupted) OPT whose trajectory is already on
         # disk (local runs; cluster jobs stage on node /scratch until copyback):
@@ -2734,7 +2749,8 @@ class CalculationsTab(ttk.Frame):
                     txt = f.read()
             except IOError:
                 pass
-        open_scan_plot(self, self._short(calc), txt, xlabel=self._scan_xlabel(calc))
+        open_scan_plot(self, self._short(calc), txt, xlabel=self._scan_xlabel(calc),
+                       history=getattr(calc, "restarts", None))
 
     @staticmethod
     def _scan_xlabel(calc):
@@ -2974,6 +2990,106 @@ class CalculationsTab(ttk.Frame):
         and show it in a window with Save as... / Copy. Changes nothing."""
         self._show_report(calcs, [True] * len(calcs), "failure report", "failure_report")
 
+    # ---- Restart from the .out (core/restart.py) ------------------------------
+    def _restart_plan(self, calc):
+        """How `calc` would restart, from its .out. The plan carries the calc's
+        geometry spec with every value worked out (`resolved`), because the
+        restart changes the geometry those values were measured on."""
+        if self._own_state(calc)[3]:
+            return restart_mod.Plan("skip", [], reason="the job is still queued or running "
+                                                       "(press Refresh if it is not)")
+        op = self._out_path(calc)
+        if not op or not os.path.isfile(op):
+            return restart_mod.Plan("skip", [], reason="no .out found")
+        try:
+            text = restart_mod.read_out(op)
+        except (IOError, OSError) as e:
+            return restart_mod.Plan("skip", [], reason="the .out cannot be read: {}".format(e))
+        spec = getattr(calc, "geom_spec", None)
+        resolved = None
+        if not geomspec_mod.is_empty(spec):
+            mol = self.app.project.molecule_by_filename(calc.molecule_filename)
+            try:
+                atoms = self._resolve_geometry(calc, mol)
+            except Exception:
+                atoms = None
+            try:
+                resolved = geomspec_mod._resolve(spec, atoms)
+            except ValueError as e:
+                return restart_mod.Plan(
+                    "skip", [], reason="its scan/constraint values cannot be worked out "
+                                       "without its starting geometry: {}".format(e))
+        plan = restart_mod.plan_restart(text, resolved)
+        plan.resolved = resolved
+        return plan
+
+    def _restart_from_out(self, calcs):
+        """Restart stopped calcs from what their .out holds: an optimisation from
+        its last geometry, a scan from where it stopped, anything else from the
+        beginning. Shows the plan first, then records the restart on each calc
+        and builds it. Submitting stays a separate click."""
+        from orca_workbench.ui.text_report import ask_with_text
+        root = self.app.project.root()
+        plans = []
+        pd = ProgressDialog(self, "Restart from the .out", total=len(calcs))
+        try:
+            for c in calcs:
+                pd.step("Reading the .out of {}".format(self._short(c)))
+                if pd.cancelled:
+                    return
+                plans.append((c, self._restart_plan(c)))
+        finally:
+            pd.close()
+        go = [(c, p) for c, p in plans if p.kind != "skip"]
+        lines = []
+        for c, p in plans:
+            lines.append("{}  (job {})".format(self._short(c), c.job_id or "-"))
+            if p.kind == "skip":
+                lines.append("    NOT restarted: " + p.reason)
+            else:
+                lines.extend("    " + ln for ln in p.lines)
+            lines.append("")
+        if not go:
+            ask_with_text(self, "Restart from the .out",
+                          "None of these can be restarted from its .out:",
+                          "\n".join(lines), ok_label="OK")
+            return
+        intro = ("{} of {} calc(s) can restart as below. The old .out stays where it is. "
+                 "Each calc is then rebuilt; press Submit to send it.".format(
+                     len(go), len(plans)))
+        if not ask_with_text(self, "Restart from the .out", intro, "\n".join(lines),
+                             ok_label="Restart {}".format(len(go))):
+            return
+        stamp = time.strftime("%Y-%m-%d %H:%M")
+        for c, p in go:
+            history = list(getattr(c, "restarts", None) or [])
+            entry = {"when": stamp, "job_id": c.job_id, "kind": p.kind,
+                     "summary": "; ".join(p.lines),
+                     "geometry_source": c.geometry_source, "geom_spec": c.geom_spec,
+                     "kept_points": [[v, e] for v, e in p.kept]}
+            if p.atoms:
+                rel = "{}/{}.restart{}.xyz".format(c.rundir, c.molecule_filename,
+                                                   len(history) + 1)
+                coords_mod.write_xyz(os.path.join(root, rel), p.atoms,
+                                     metadata={"restart_of_job": c.job_id})
+                c.geometry_source = "file:" + rel
+                self._log("Restart geometry of {} -> {}".format(self._short(c), rel))
+            if p.kind == "scan":
+                c.geom_spec = {"constraints": p.constraints, "scans": p.scans}
+            elif getattr(p, "resolved", None) is not None:
+                c.geom_spec = p.resolved
+            c.restarts = history + [entry]
+            # The old job is history now. Unbuilt until the rebuild below
+            # succeeds, so Submit can never send the old input instead.
+            c.job_id = None
+            c.exported = False
+        self.app.mark_dirty()
+        built = self._build_calcs([c for c, _ in go])
+        for c, p in go:
+            self._log("RESTART {}: {}".format(self._short(c), "; ".join(p.lines)))
+        self.app.set_status("Restarted {} calc(s) from the .out; {} built. Press Submit to "
+                            "send them.".format(len(go), built))
+
     def _show_report(self, calcs, details, title, save_prefix):
         import orca_workbench
         from orca_workbench.core import failure_report as fr_mod
@@ -2993,6 +3109,9 @@ class CalculationsTab(ttk.Frame):
             if c.parent_id:
                 extra.append(("parent", self._short(self.app.project.calc_by_id(c.parent_id))
                               or c.parent_id))
+            for n, e in enumerate(getattr(c, "restarts", None) or [], 1):
+                extra.append(("restart {}".format(n), "{}, from job {}: {}".format(
+                    e.get("when", "?"), e.get("job_id") or "-", e.get("summary", ""))))
             infos.append(fr_mod.CalcInfo(
                 self._short(c), c.job_id, self._own_state(c)[0], rundir_abs,
                 molecule=c.molecule_filename,

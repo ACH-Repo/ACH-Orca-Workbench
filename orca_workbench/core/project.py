@@ -98,10 +98,18 @@ class PlannedCalc(object):
     # Extra ORCA simple-input keywords appended to the `!` line at build time (e.g.
     # "UseSym" to optimise within a point group). Free-form; None/"" = nothing added.
     extra_keywords: Optional[str] = None
+    # Each restart from a stopped job's .out (core/restart.py), oldest first:
+    # {"when", "job_id", "kind", "summary", "geometry_source", "geom_spec",
+    #  "kept_points": [[value, energy], ...]}. None = never restarted; not
+    # written to the file then, so older versions still open the project.
+    restarts: Optional[list] = None
 
     @classmethod
     def from_dict(cls, d):
         d = dict(d)
+        # Fields a newer version wrote are dropped rather than refused.
+        known = set(cls.__dataclass_fields__)
+        d = {k: v for k, v in d.items() if k in known}
         d.setdefault("job_id", None)
         d.setdefault("rundir", None)
         d.setdefault("parent_id", None)
@@ -112,9 +120,24 @@ class PlannedCalc(object):
         d.setdefault("extra_keywords", None)
         return cls(**d)
 
+    def replaced_job_ids(self):
+        # type: () -> set
+        """Job ids this calc ran as before a restart. Their outputs stay in the
+        run folder but are no longer this calc's: job-id recovery and the
+        output lookup pass them over."""
+        return {str(e.get("job_id")) for e in (self.restarts or []) if e.get("job_id")}
+
     def children(self, project):
         # type: ("Project") -> list
         return [c for c in project.planned_calcs if c.parent_id == self.id]
+
+
+def _calc_dict(calc):
+    # type: (PlannedCalc) -> dict
+    d = asdict(calc)
+    if not d.get("restarts"):
+        d.pop("restarts", None)     # keeps the file readable by older versions
+    return d
 
 
 @dataclass
@@ -141,7 +164,7 @@ class Project(object):
         # Note: usermail is intentionally NOT serialised — see field comment.
         return {
             "molecules": [asdict(m) for m in self.molecules],
-            "planned_calcs": [asdict(c) for c in self.planned_calcs],
+            "planned_calcs": [_calc_dict(c) for c in self.planned_calcs],
             # Keep the legacy singular key = the primary folder so an older app
             # version still finds a recipe dir; the plural is the source of truth.
             "recipe_dir": (self.recipe_dirs[0] if self.recipe_dirs else self.recipe_dir),

@@ -111,11 +111,13 @@ def query_states(user=None):
     return states
 
 
-def find_output_file(rundir_abs, jobname, job_id):
-    # type: (str, str, str) -> Optional[str]
+def find_output_file(rundir_abs, jobname, job_id, replaced=()):
+    # type: (str, str, str, object) -> Optional[str]
     """Locate the SLURM .out for a job. The template writes
     <rundir>/<jobname>-<jobid>.out (#SBATCH --output=RUNDIR/%x-%j.out).
-    Falls back to a glob if the exact name isn't present yet."""
+    Falls back to a glob if the exact name isn't present yet. `replaced`: job
+    ids of runs a restart replaced (PlannedCalc.replaced_job_ids); their .out
+    is never taken for this job's, e.g. while the new job is still queued."""
     exact = os.path.join(rundir_abs, "{}-{}.out".format(jobname, job_id))
     if os.path.isfile(exact):
         return exact
@@ -128,7 +130,8 @@ def find_output_file(rundir_abs, jobname, job_id):
         if fn.endswith("-{}.out".format(job_id)):
             return os.path.join(rundir_abs, fn)
     for fn in candidates:
-        if fn.startswith(jobname + "-") and fn.endswith(".out"):
+        if fn.startswith(jobname + "-") and fn.endswith(".out") and \
+                fn[len(jobname) + 1:-len(".out")] not in replaced:
             return os.path.join(rundir_abs, fn)
     # Last resort: a plainly-named <jobname>.out (an imported calc, or ORCA run
     # by hand as `orca x.inp > x.out` rather than through the SLURM template).

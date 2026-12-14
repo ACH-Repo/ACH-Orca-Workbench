@@ -474,7 +474,8 @@ def parse_absorption_spectrum(text):
     return states
 
 
-_SCAN_HEADER = re.compile(r"(?im)^\s*The Calculated Surface using the .*energy\s*$")
+# "... using the SCF energy" or "... using the 'Actual Energy'" (closing quote).
+_SCAN_HEADER = re.compile(r"(?im)^\s*The Calculated Surface using the .*energy'?\s*$")
 _SCAN_ROW = re.compile(r"^\s*(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$")
 
 
@@ -505,17 +506,31 @@ def parse_relaxed_scan(text):
     """Relaxed surface-scan profile from an OPT+Scan .out: a list of
     {coordinate, energy} (energy in Hartree), in scan order.
 
-    ORCA prints a 'The Calculated Surface using the <SCF/MP2/...> energy' block of
-    `coordinate  energy` rows (the same data it writes to <base>.relaxscanact.dat).
-    We read the LAST such block. Returns [] if there's no scan surface.
+    ORCA prints 'The Calculated Surface using the <...> energy' blocks of
+    `coordinate  energy` rows. The 'Actual Energy' one (the same data as
+    <base>.relaxscanact.dat) is the energy the optimiser minimised, dispersion
+    and other corrections included, so it is the profile. Without it, the last
+    block whose energies are not all zero. (Reading simply the last block gave a
+    flat zero line for xTB scans, whose 'SCF energy' table is all zeros - found
+    on Christian's Zn_bc_Deacon scans, 2026-12-14.) Returns [] if there's no
+    scan surface.
     """
-    m = None
+    tables = []
     for m in _SCAN_HEADER.finditer(text):
-        pass                       # keep the last header match
-    if m is None:
-        return []
+        tables.append((m.group(0), _scan_rows(text, m.end())))
+    for header, points in tables:
+        if "actual energy" in header.lower() and points:
+            return points
+    for header, points in reversed(tables):
+        if any(p["energy"] != 0.0 for p in points):
+            return points
+    return tables[-1][1] if tables else []
+
+
+def _scan_rows(text, start):
+    # type: (str, int) -> List[dict]
     points = []
-    for line in text[m.end():].splitlines():
+    for line in text[start:].splitlines():
         s = line.strip()
         if not s:
             if points:

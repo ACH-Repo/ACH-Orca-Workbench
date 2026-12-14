@@ -273,7 +273,7 @@ class ProjectRunner(object):
         if not calc.rundir:
             return False
         op = slurm_runtime.find_output_file(self._abs(calc.rundir), calc.molecule_filename,
-                                            calc.job_id)
+                                            calc.job_id, replaced=calc.replaced_job_ids())
         if not op or not os.path.isfile(op):
             return False
         try:

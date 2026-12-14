@@ -29,8 +29,9 @@ from orca_workbench.core.project import Molecule, PlannedCalc, new_calc_id
 
 
 # <jobname>-<digits>.out / .err  -> the SLURM job id is in the filename.
-def _scan_jobid_from_files(rundir_abs, jobname):
-    """Newest <jobname>-<jobid>.(out|err) in rundir -> jobid, or None."""
+def _scan_jobid_from_files(rundir_abs, jobname, replaced=()):
+    """Newest <jobname>-<jobid>.(out|err) in rundir -> jobid, or None. Ids in
+    `replaced` (runs a restart replaced) are passed over."""
     pat = re.compile(r"^" + re.escape(jobname) + r"-(\d+)\.(?:out|err)$")
     best = None  # (mtime, jobid)
     try:
@@ -39,7 +40,7 @@ def _scan_jobid_from_files(rundir_abs, jobname):
         return None
     for fn in entries:
         m = pat.match(fn)
-        if not m:
+        if not m or m.group(1) in replaced:
             continue
         try:
             mt = os.path.getmtime(os.path.join(rundir_abs, fn))
@@ -54,7 +55,7 @@ def _scan_jobid_from_files(rundir_abs, jobname):
 LOCAL_JOB = "local"
 
 
-def _recover_job_id(rundir_abs, jobname, name_to_jobid=None):
+def _recover_job_id(rundir_abs, jobname, name_to_jobid=None, replaced=()):
     """Best-available job id for a calc from what's on disk (+ an optional squeue map):
 
       1. SLURM-numbered output  <jobname>-<digits>.out/.err  -> that numeric id
@@ -64,8 +65,16 @@ def _recover_job_id(rundir_abs, jobname, name_to_jobid=None):
 
     Returns (job_id, source) with source "file"/"queue"/"local", or (None, None) when
     nothing links. Cases 3-4 are what make Detect jobs work on a LOCAL PC, where there
-    are no SLURM job-id files and no squeue — only the runner's plain output."""
-    jid = _scan_jobid_from_files(rundir_abs, jobname)
+    are no SLURM job-id files and no squeue — only the runner's plain output.
+    `replaced`: job ids of runs a restart replaced; never linked again."""
+    jid, src = _recover_any(rundir_abs, jobname, name_to_jobid, replaced)
+    if jid is not None and jid in replaced:
+        return None, None
+    return jid, src
+
+
+def _recover_any(rundir_abs, jobname, name_to_jobid, replaced):
+    jid = _scan_jobid_from_files(rundir_abs, jobname, replaced)
     if jid is not None:
         return jid, "file"
     entry = (name_to_jobid or {}).get(jobname)
@@ -100,7 +109,8 @@ def relink_project(project, name_to_jobid=None, relink_all=False):
             summary["unlinked"].append(c.molecule_filename or c.id)
             continue
         rundir_abs = os.path.join(root, c.rundir)
-        jid, src = _recover_job_id(rundir_abs, c.molecule_filename, name_to_jobid)
+        jid, src = _recover_job_id(rundir_abs, c.molecule_filename, name_to_jobid,
+                                   replaced=c.replaced_job_ids())
         if jid is None:
             summary["unlinked"].append(c.molecule_filename)
             continue
@@ -124,7 +134,8 @@ def unlinked_with_output(project):
     for c in project.planned_calcs:
         if c.job_id or not c.rundir or not c.molecule_filename:
             continue
-        jid, _src = _recover_job_id(os.path.join(root, c.rundir), c.molecule_filename)
+        jid, _src = _recover_job_id(os.path.join(root, c.rundir), c.molecule_filename,
+                                    replaced=c.replaced_job_ids())
         if jid is not None:
             out.append(c)
     return out

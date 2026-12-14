@@ -306,7 +306,8 @@ class ReportTab(ttk.Frame):
 
     def _out_path(self, calc):
         rundir_abs = os.path.join(self.app.project.root(), calc.rundir)
-        return slurm_runtime.find_output_file(rundir_abs, calc.molecule_filename, calc.job_id)
+        return slurm_runtime.find_output_file(rundir_abs, calc.molecule_filename, calc.job_id,
+                                              replaced=calc.replaced_job_ids())
 
     # ---- generate ----
 

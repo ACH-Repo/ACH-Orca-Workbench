@@ -1055,14 +1055,37 @@ off the core path and gracefully degradable.
   this package is importable. The environment-variable protocol
   (`MOLOM_ROUNDTRIP_FILE`, `MOLOM_GEOMSPEC_FILE`) is NOT part of the rename and
   must not change.
-- **Resume failed calcs, and the .out that will not open - WAITING for
-  Christian's failure reports** (2026-12-14). Today a failed calc is only
-  restarted from scratch (select, Build, Submit; or re-run the pipeline, which
-  re-arms only unfinished calcs). Candidates once the reports show what
-  actually happened: an OPT restarted from its last geometry (`_trj.xyz` if it
-  was copied back, else the last coordinates in the .out) and from its own
-  `.gbw` (copied to another name: ORCA must not read and write the same file);
-  a relaxed scan restarted from its last finished step.
+- **Resume failed calcs: BUILT 2026-12-14 ("Build it now"); the .out that will
+  not open - still open.** Right-click "Restart from the .out (N failed)..." /
+  "Restart all N failed calcs from the .out..." -> `_restart_from_out`.
+  Logic in `core/restart.py` (UI-free): `plan_restart(out_text,
+  resolved_spec)` -> Plan kind geometry (OPT: last complete
+  "CARTESIAN COORDINATES (ANGSTROEM)" block, only if the .out has
+  optimisation cycles - ORCA prints the INPUT geometry under the same header,
+  so a FREQ has one too) / scan (one scanned coordinate: banners checked
+  against the calc's scan, values resolved with `geomspec._resolve` against
+  the ORIGINAL geometry; converged steps kept with their last FINAL SINGLE
+  POINT ENERGY, which matches ORCA's 'Actual Energy' table to 5e-9 Eh on all
+  10 Zn_bc_Deacon scans; the rest re-scanned from the running step; one point
+  left = constraint) / scratch / skip (2D scans, finished scans, mismatched
+  settings, active jobs). Apply: `<rundir>/<mol>.restartN.xyz`,
+  geometry_source "file:...", geom_spec replaced by the numeric one, a history
+  entry appended to the new `PlannedCalc.restarts` (old job id, kind, summary,
+  old geometry_source/geom_spec, `kept_points`), job_id None, exported False
+  until `_build_calcs` (split out of on_build) succeeds; Submit stays manual.
+  Old job ids (`PlannedCalc.replaced_job_ids()`) are passed over by
+  `find_output_file`'s fallback and by `discovery` (Detect jobs, the
+  open-time prompt), which would otherwise reattach the crashed job.
+  `restarts` is left out of the file when empty, and `PlannedCalc.from_dict`
+  now drops unknown keys, so older/newer versions still open projects.
+  Found on the way: `parse_relaxed_scan` read the LAST surface table, which
+  for xTB is the all-zero 'SCF energy' one (flat plot), and its header regex
+  missed `'Actual Energy'` (closing quote). Now prefers 'Actual Energy'.
+  Checked end to end on a scratch copy of Zn_bc_Deacon with the real
+  pb_scan_syn_angle .out cut in step 4 (`tests/test_restart.py` has the
+  offline cases). NOT yet run on the cluster. Not done: reusing a surviving
+  `.gbw` (MOREAD) or `_trj.xyz` when a job DID copy back; 2D scans; numerical
+  FREQ restarts.
   **Status report** (2026-12-14, after Christian asked "when are we addressing
   the fundamental point"): a "Status report..." button on the main bar,
   `on_status_report` -> `_show_report` (shared with the right-click failure

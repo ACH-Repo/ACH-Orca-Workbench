@@ -888,9 +888,14 @@ class ScanPlotWindow(tk.Toplevel):
         self.canvas.draw_idle()
 
 
-def open_scan_plot(parent, title, out_text, xlabel="scan coordinate"):
+def open_scan_plot(parent, title, out_text, xlabel="scan coordinate", history=None):
     """Parse a scan surface from an ORCA .out and show the profile. Returns the
-    window, or None (after a message) if there's no scan data."""
+    window, or None (after a message) if there's no scan data. `history` is the
+    calc's restart record: the points each restart kept come first, so a scan
+    continued after a crash shows as one curve."""
     from orca_workbench.core import orca_parser
+    from orca_workbench.core import restart as restart_mod
     pts = orca_parser.parse_relaxed_scan(out_text or "")
+    if history:
+        pts = restart_mod.joined_scan_points(history, pts)
     return ScanPlotWindow(parent, title, pts, xlabel=xlabel)

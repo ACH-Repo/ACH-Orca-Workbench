@@ -63,3 +63,38 @@ class TextReportWindow(tk.Toplevel):
         self.clipboard_clear()
         self.clipboard_append(self._text)
         self.status_var.set("Copied the whole report to the clipboard.")
+
+
+def ask_with_text(parent, title, intro, text, ok_label="OK"):
+    # type: (tk.Misc, str, str, str, str) -> bool
+    """A modal question whose details are too long for a message box: `intro`
+    above a read-only, scrollable `text`, then `ok_label` / Cancel. Returns
+    whether `ok_label` was pressed."""
+    win = tk.Toplevel(parent)
+    win.title(title)
+    win.geometry("980x560")
+    win.transient(parent)
+    answer = {"ok": False}
+    ttk.Label(win, text=intro, wraplength=940, justify=tk.LEFT).pack(
+        side=tk.TOP, fill=tk.X, padx=10, pady=(10, 6))
+    btns = ttk.Frame(win)
+    btns.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=(4, 10))
+
+    def ok():
+        answer["ok"] = True
+        win.destroy()
+    ttk.Button(btns, text="Cancel", command=win.destroy).pack(side=tk.RIGHT, padx=4)
+    ttk.Button(btns, text=ok_label, command=ok).pack(side=tk.RIGHT, padx=4)
+    body = ttk.Frame(win)
+    body.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10)
+    box = tk.Text(body, wrap=tk.WORD, font="TkFixedFont", undo=False)
+    ys = ttk.Scrollbar(body, orient=tk.VERTICAL, command=box.yview)
+    box.configure(yscrollcommand=ys.set)
+    box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+    ys.pack(side=tk.RIGHT, fill=tk.Y)
+    box.insert("1.0", text)
+    box.configure(state=tk.DISABLED)
+    win.protocol("WM_DELETE_WINDOW", win.destroy)
+    win.grab_set()
+    parent.wait_window(win)
+    return answer["ok"]
