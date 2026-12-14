@@ -823,6 +823,14 @@ class App(object):
             config_mod.set_value("usermail", self.usermail)
             self.email_var.set(self.usermail)
         with diag.timed("project:open"):
+            # Every submitted calc's .out, read several at a time before any
+            # tab asks for one (on the gateway these reads are the slow part).
+            try:
+                ct = self._ensure_tab("calculations_tab")
+                if ct is not None:
+                    ct.prefetch_outputs(note=True)
+            except Exception:
+                pass
             procs.note("reading recipes")
             self.reload_recipes()
             procs.note("filling the tabs")

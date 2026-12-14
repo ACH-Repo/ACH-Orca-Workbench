@@ -988,9 +988,20 @@ off the core path and gracefully degradable.
   time-stamped start-up steps (display, window, project read, recipes, tabs,
   squeue, workflow view, window up, start-up prompts). The header also names
   the folder. The same project copy opens in ~1 s on Windows, so the 3 minutes
-  are cluster-side (suspects: squeue after the outage, /work); WAITING for the
-  log of a start with these lines. If a start-up step stays slow, also
-  consider opening the project after the window is shown.
+  are cluster-side. The log of the next start (13:15) showed them: "reading
+  recipes" 77 s and "checking job states (squeue)" 134 s, everything else
+  under a second. Both were the Calculations tab reading every submitted
+  calc's .out tail, one after another, on /work the day after the power cut:
+  reload_recipes -> refresh_all_tabs read them all, then
+  reconcile_after_load EMPTIED the parse cache and on_refresh_status read
+  them all again. The parser is not it (~0.03 s per 256 KB tail, zero-byte
+  runs included). Fixed: the cache is kept (each lookup checks mtime+size),
+  and `prefetch_outputs` reads the tails 8 at a time (`run_in_threads`,
+  `READ_WORKERS`) at project open and on each status refresh, with log
+  lines "reading N job output(s)" / "read N in X s". WAITING for the next
+  gateway log: it shows whether parallel reads help on /work, and the
+  squeue step alone. If a step stays slow, consider showing the window
+  before opening the project.
 - **Right-click menu: spectrum plots only when there is something to plot**
   (1.7.0, same branch). Christian, 2026-12-14: greyed-out entries "will only
   clutter the screen the more plot types are added ... except for IR because it

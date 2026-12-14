@@ -67,6 +67,36 @@ _TAGS = {
 }
 
 
+# Reading job outputs: how many files at once. On the gateway, the day after
+# the power cut (2026-12-14), the first redraw of a 50-calc project took 77 s
+# and the second, after the cache was emptied, 134 s (with squeue). Parsing a
+# 256 KB tail takes ~0.03 s, zero-byte runs included, so the time is waiting
+# on the shared filesystem - and waits overlap in threads.
+READ_WORKERS = 8
+
+
+def run_in_threads(func, items, workers=READ_WORKERS):
+    # type: (object, list, int) -> int
+    """Call func(item) for every item, up to `workers` at a time. Errors are
+    swallowed: this only warms a cache, and the caller reads again whatever
+    failed. Returns how many items there were."""
+    items = list(items)
+
+    def quiet(item):
+        try:
+            func(item)
+        except Exception:
+            pass
+    if len(items) <= 1 or workers <= 1:
+        for item in items:
+            quiet(item)
+        return len(items)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(workers, len(items))) as ex:
+        list(ex.map(quiet, items))
+    return len(items)
+
+
 # The right-click menu's spectrum plots, in menu order: (kind, what it needs).
 # ENDOR is drawn from the same EPR calcs as EPR.
 SPECTRUM_KINDS = (("IR", "FREQ"), ("NMR", "NMR"), ("UV-Vis", "TD-DFT"),
@@ -124,10 +154,27 @@ class CalculationsTab(ttk.Frame):
         """Called after a project is opened: query job status so calcs that were
         'running' when the app last closed are re-evaluated (a local job, or a
         cluster job no longer in the queue, shows as 'interrupted' rather than
-        forever 'running')."""
-        self._parse_cache.clear()
+        forever 'running'). The parse cache is NOT emptied here: it was filled
+        moments ago by `prefetch_outputs`, and every lookup checks the file's
+        time and size, so nothing stale is used. Emptying it made opening a
+        project read every .out twice (on the gateway: 77 s, then 134 s)."""
         self.on_refresh_status()
         self._maybe_prompt_detect()
+
+    def prefetch_outputs(self, note=False):
+        """Read the .out of every submitted calc into the parse cache, several
+        at a time, so the redraws that follow only look the results up. Files
+        unchanged since the last read cost one stat each."""
+        calcs = [c for c in self.app.project.planned_calcs if c.job_id and c.rundir]
+        if not calcs:
+            return
+        if note:
+            procs.note("reading {} job output(s), {} at a time".format(
+                len(calcs), READ_WORKERS))
+        t0 = time.time()
+        run_in_threads(self._parse_out, calcs)
+        if note:
+            procs.note("read {} job output(s) in {:.1f} s".format(len(calcs), time.time() - t0))
 
     def _maybe_prompt_detect(self):
         """If the freshly-opened project has calcs that were clearly submitted
@@ -1468,6 +1515,7 @@ class CalculationsTab(ttk.Frame):
         self._status_known = True   # we've now queried the queue this session
         if states is None and not self._local_mode:
             self._log("squeue not available — using .out files for status.")
+        self.prefetch_outputs()     # changed outputs re-read in parallel
         self.refresh()
 
     # ---- Interrupt: two-stage cancel of running/queued cluster jobs -----------
