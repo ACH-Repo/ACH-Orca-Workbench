@@ -21,7 +21,7 @@ calculation — draw a molecule, pick a level of theory, run it, read the result
 
 ## When calculations fail
 
-**Status report...** on the Calculations tab's button bar reports on every
+**Status report...** (Calculations tab, under Detect jobs) reports on every
 calculation in the project. Each calc gets one line with its state here and in
 SLURM. Each submitted calc that has not finished (queued, running,
 interrupted, error) also gets the full section described below. Finished and

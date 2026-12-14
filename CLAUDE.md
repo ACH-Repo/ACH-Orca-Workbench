@@ -1092,7 +1092,10 @@ off the core path and gracefully degradable.
   `.gbw` (MOREAD) or `_trj.xyz` when a job DID copy back; 2D scans; numerical
   FREQ restarts.
   **Status report** (2026-12-14, after Christian asked "when are we addressing
-  the fundamental point"): a "Status report..." button on the main bar,
+  the fundamental point"): a "Status report..." button, under Detect jobs
+  (Christian's call, same day: the toolbar's two rows and its right-hand
+  cluster share one grid, `top` in `CalculationsTab._build`, so a
+  second-row button sits exactly under a first-row one),
   `on_status_report` -> `_show_report` (shared with the right-click failure
   report). Every calc gets an overview line; submitted-and-unfinished ones get
   the full section (`CalcInfo(details=False)` = line only, no file reads).

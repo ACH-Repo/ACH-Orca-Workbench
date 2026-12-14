@@ -200,8 +200,15 @@ class CalculationsTab(ttk.Frame):
     def _build(self):
         # Primary toolbar, arranged left→right by typical chronology of use:
         #   create -> build ......... monitor | launch
-        bar = ttk.Frame(self)
-        bar.pack(side=tk.TOP, fill=tk.X, padx=4, pady=(4, 0))
+        # One grid holds both toolbar rows: column 0 is the left-hand row frames
+        # (bar, bar2), the columns after it are the right-hand cluster, so a
+        # second-row button can sit exactly under a first-row one (Status
+        # report under Detect jobs).
+        top = ttk.Frame(self)
+        top.pack(side=tk.TOP, fill=tk.X, padx=4, pady=(4, 4))
+        top.columnconfigure(0, weight=1)
+        bar = ttk.Frame(top)
+        bar.grid(row=0, column=0, sticky="ew")
 
         # Most-used entry point, most prominent, leftmost.
         b_all = tk.Button(bar, text="Add for all molecules...", command=self.on_add_for_all,
@@ -225,20 +232,29 @@ class CalculationsTab(ttk.Frame):
                             font=("TkDefaultFont", 10, "bold"))
         b_build.pack(side=tk.LEFT, padx=2)
 
+        # Right-hand cluster, left→right: Detect jobs | Refresh | launch.
+        # Monitoring: distinct, bigger/bolder, light shade, just left of the launch action.
+        b_detect = ttk.Button(top, text="Detect jobs", command=self.on_detect_jobs)
+        b_detect.grid(row=0, column=1, sticky="ew", padx=2)
+        b_status = tk.Button(top, text="Refresh (F5)", command=self.on_refresh_status,
+                             font=("TkDefaultFont", 11, "bold"),
+                             bg="#d3e6f5", activebackground="#c3dcf0")
+        b_status.grid(row=0, column=2, padx=2)
+
         # Launch action: own place, far right, signal (amber) colour. The label
         # and behaviour adapt to the environment — sbatch present → cluster
         # Submit; absent (a PC) → run ORCA locally through a serial queue.
         if self._local_mode:
-            b_submit = tk.Button(bar, text="Run locally >", command=self.on_run_local,
+            ttk.Label(top, text="run at once:").grid(row=0, column=3, padx=(8, 0))
+            self.concurrency_var = tk.IntVar(value=1)
+            sp = ttk.Spinbox(top, from_=1, to=16, width=3, textvariable=self.concurrency_var)
+            sp.grid(row=0, column=4, padx=(2, 2))
+            b_stop = tk.Button(top, text="Stop", command=self.on_stop_local)
+            b_stop.grid(row=0, column=5, padx=(6, 2))
+            b_submit = tk.Button(top, text="Run locally >", command=self.on_run_local,
                                  font=("TkDefaultFont", 10, "bold"),
                                  bg="#e0a35a", activebackground="#e8b673", fg="#222222")
-            b_submit.pack(side=tk.RIGHT, padx=(6, 0))
-            b_stop = tk.Button(bar, text="Stop", command=self.on_stop_local)
-            b_stop.pack(side=tk.RIGHT, padx=(6, 2))
-            self.concurrency_var = tk.IntVar(value=1)
-            sp = ttk.Spinbox(bar, from_=1, to=16, width=3, textvariable=self.concurrency_var)
-            sp.pack(side=tk.RIGHT, padx=(2, 2))
-            ttk.Label(bar, text="run at once:").pack(side=tk.RIGHT, padx=(8, 0))
+            b_submit.grid(row=0, column=6, padx=(6, 0))
             tip(b_submit, "Run the built calc(s) with a local ORCA install, in a serial queue "
                           "(one at a time by default). Each job's output streams to its run dir, "
                           "so the live plot and reports work just like on the cluster. Shown "
@@ -248,30 +264,25 @@ class CalculationsTab(ttk.Frame):
                     "laptop — each job already uses its recipe's %pal nprocs cores, and running "
                     "several multi-core jobs at once just thrashes.")
         else:
-            b_submit = tk.Button(bar, text="Submit >", command=self.on_submit,
+            b_unatt = tk.Button(top, text=">> Unattended", command=self.on_submit_unattended,
+                                bg="#cdebc5", activebackground="#bfe2b6")
+            b_unatt.grid(row=0, column=3, padx=(6, 0))
+            b_submit = tk.Button(top, text="Submit >", command=self.on_submit,
                                  font=("TkDefaultFont", 10, "bold"),
                                  bg="#e0a35a", activebackground="#e8b673", fg="#222222")
-            b_submit.pack(side=tk.RIGHT, padx=(6, 0))
+            b_submit.grid(row=0, column=4, padx=(6, 0))
             tip(b_submit, "sbatch the selected built calcs (or all built-and-unsubmitted). "
                           "Cluster login node only. Warns before submitting a derived calc whose "
                           "parent hasn't finished. Shows a progress bar.")
-            b_unatt = tk.Button(bar, text=">> Unattended", command=self.on_submit_unattended,
-                                bg="#cdebc5", activebackground="#bfe2b6")
-            b_unatt.pack(side=tk.RIGHT, padx=(6, 0))
             tip(b_unatt, "Submit the selected calcs (or all unfinished) as a SLURM dependency "
                          "chain — each derived calc is held until its parent geometry job "
                          "finishes, so you can queue a whole OPT->NMR set at once and then close "
                          "the app and MobaXterm. Same engine as the Workflow tab's Submit "
                          "unattended; needs no Workflow graph.")
-        # Monitoring: distinct, bigger/bolder, light shade, just left of the launch action.
-        b_status = tk.Button(bar, text="Refresh (F5)", command=self.on_refresh_status,
-                             font=("TkDefaultFont", 11, "bold"),
-                             bg="#d3e6f5", activebackground="#c3dcf0")
-        b_status.pack(side=tk.RIGHT, padx=2)
-        b_detect = ttk.Button(bar, text="Detect jobs", command=self.on_detect_jobs)
-        b_detect.pack(side=tk.RIGHT, padx=2)
-        b_report = ttk.Button(bar, text="Status report...", command=self.on_status_report)
-        b_report.pack(side=tk.RIGHT, padx=2)
+        # Second row of the right-hand cluster: Status report under Detect jobs,
+        # both stretched to one width.
+        b_report = ttk.Button(top, text="Status report...", command=self.on_status_report)
+        b_report.grid(row=1, column=1, sticky="ew", padx=2, pady=(2, 0))
         tip(b_report, "A text report on every calculation: one line each with its state "
                       "here and in SLURM (sacct), and, for each submitted calc that has not "
                       "finished, what its .out, .err and run folder hold - how far it got, "
@@ -315,8 +326,8 @@ class CalculationsTab(ttk.Frame):
                       "for normal termination). Keyboard: F5 anywhere in the app.")
 
         # Secondary row: less-frequent options.
-        bar2 = ttk.Frame(self)
-        bar2.pack(side=tk.TOP, fill=tk.X, padx=4, pady=(2, 4))
+        bar2 = ttk.Frame(top)
+        bar2.grid(row=1, column=0, sticky="ew", pady=(2, 0))
         b_open = ttk.Button(bar2, text="Open project folder", command=self.on_open_folder)
         b_open.pack(side=tk.LEFT, padx=2)
         b_import = ttk.Button(bar2, text="Import calcs...", command=self.on_import_calcs)
