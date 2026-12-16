@@ -38,11 +38,13 @@ from orca_workbench.core import orca_parser
 from orca_workbench.core import orca_plot as orca_plot_mod
 from orca_workbench.core import provenance as provenance_mod
 from orca_workbench.core import restart as restart_mod
+from orca_workbench.core import run_folders
 from orca_workbench.core import slurm as slurm_mod
 from orca_workbench.core import slurm_runtime
 from orca_workbench.core import workflow as wf_mod
 from orca_workbench.core.project import Molecule, PlannedCalc, new_calc_id
 from orca_workbench.ui import extprog as extprog_mod
+from orca_workbench.ui import notice, results_dialog
 from orca_workbench.ui.modal import make_modal
 from orca_workbench.ui.plot_window import LivePlotWindow
 from orca_workbench.ui.progress import ProgressDialog
@@ -66,6 +68,7 @@ _TAGS = {
     "error": "#ffebee",        # pale red — error in output
     "skipped": "#ede7f6",      # pale purple — condition not met, won't run
     "interrupted": "#ffe0b2",  # pale orange — stopped before finishing
+    "check": "#ffe0b2",        # the same orange: would write into another one's folder
 }
 
 
@@ -150,6 +153,11 @@ class CalculationsTab(ttk.Frame):
         # status first; True => it reflects real active-job state.
         self._status_known = False
         self._btn_interrupt = None     # type: Optional[tk.Button]
+        # Calc id -> finished outputs in its folder that the user agreed to replace.
+        self._may_replace = {}         # type: Dict[str, tuple]
+        self._left_out = []            # type: list
+        self._tail_ended = {}          # (path, time, size) -> the end of that output
+        self._shared = {}              # calc id -> whose folder it would write into
         self._build()
 
     def reconcile_after_load(self):
@@ -322,6 +330,7 @@ class CalculationsTab(ttk.Frame):
         # Main split: tree | editor
         paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         paned.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self.notices = notice.Notices(ttk.Frame(self), paned)
 
         left = ttk.Frame(paned)
         paned.add(left, weight=3)
@@ -469,6 +478,8 @@ class CalculationsTab(ttk.Frame):
         # Update rows *in place* rather than delete+reinsert: a full rebuild every
         # poll tick would wipe the current selection and the shift-click anchor,
         # so range-selecting while a pipeline runs would keep breaking.
+        self._shared = run_folders.shared(self.app.project.planned_calcs, self._folder_of)
+        self._show_shared()
         want_ids = [c.id for c in self.app.project.planned_calcs]
         want_set = set(want_ids)
         for iid in self.tree.get_children(""):
@@ -498,7 +509,7 @@ class CalculationsTab(ttk.Frame):
     # Lower rank = nearer the top of its group: finished first, then in-progress,
     # then not-yet-run, with interrupted/error/skipped pushed to the bottom.
     _SORT_RANK = {"done": 0, "running": 1, "waiting": 2, "built": 2,
-                  "notbuilt": 3, "skipped": 4, "interrupted": 5, "error": 6}
+                  "notbuilt": 3, "check": 3, "skipped": 4, "interrupted": 5, "error": 6}
 
     def _completion_rank(self, calc):
         return self._SORT_RANK.get(self._display_state(calc)[1], 9)
@@ -652,6 +663,10 @@ class CalculationsTab(ttk.Frame):
         mol = self.app.project.molecule_by_filename(calc.molecule_filename)
         recipe = self.app.get_recipe(calc.recipe_name)
         ok, issue = self._validate(calc, mol, recipe)
+        other = self._shared.get(calc.id)
+        if other is not None and not calc.job_id:
+            return ("same folder as {}{}".format(
+                self._short(other), " (submitted)" if other.job_id else ""), "check")
         # Conditional gate takes precedence while the calc hasn't run: a closed
         # gate means it never will; a pending one means it's waiting on a sibling.
         if not calc.job_id:
@@ -868,11 +883,135 @@ class CalculationsTab(ttk.Frame):
     def _target_dir(self, calc, mol, recipe):
         if mol is None or recipe is None:
             return "(unresolved)"
-        # Sanitise every component: a space (or other shell/SLURM-hostile char)
-        # in the rundir breaks the SLURM script (the #SBATCH --output directive
-        # and the cd/cp lines). Already-safe labels are unchanged.
-        parts = [mol.filename, calc.category] + list(recipe.path_parts())
-        return "/".join(["calcs"] + [inputs_mod.safe_path_component(p) for p in parts])
+        return run_folders.target_folder(calc, mol, recipe)
+
+    def _folder_of(self, calc):
+        # type: (PlannedCalc) -> Optional[str]
+        """The run folder `calc` is or would be built into; None if it has no
+        molecule or recipe."""
+        mol = self.app.project.molecule_by_filename(calc.molecule_filename)
+        recipe = self.app.get_recipe(calc.recipe_name)
+        if mol is None or recipe is None:
+            return None
+        return run_folders.target_folder(calc, mol, recipe)
+
+    # ------------------------------------------- results must not be replaced
+
+    def _show_shared(self):
+        """The line above the table while calculations would write into the folder of
+        another one."""
+        n = len(self._shared)
+        if not n:
+            self.notices.hide("shared")
+            return
+        text = ("{} (orange) would write into the folder of another one and replace its files. "
+                "{} another category to keep both.".format(
+                    "1 calculation" if n == 1 else "{} calculations".format(n),
+                    "It needs" if n == 1 else "They need"))
+        if self.notices.text("shared") != text:
+            self.notices.show("shared", text, [
+                ("Show {}".format("it" if n == 1 else "them"), self._select_shared),
+                ("Give {} another category".format("it" if n == 1 else "them"),
+                 self._separate_shared)], close=False)
+
+    def _select_shared(self):
+        ids = [i for i in self.tree.get_children("") if i in self._shared]
+        if ids:
+            self.tree.selection_set(ids)
+            self.tree.see(ids[0])
+            self.tree.focus(ids[0])
+            self.tree.focus_set()
+
+    def _separate_shared(self):
+        """gen -> gen_2 (or the next free one) for every calculation that shares a
+        folder. What was already built has to be built again: its folder changes."""
+        calcs = [c for c in self.app.project.planned_calcs if c.id in self._shared]
+        with self._step("new category of {}".format(self._name_of(calcs))):
+            for c in calcs:
+                self._to_free_category(c)
+        self.app.mark_dirty()
+        self.refresh()
+        self._select_shared()
+        self.tree.selection_set([c.id for c in calcs])
+        self.app.set_status("{} now {} another category.".format(
+            self._name_of(calcs), "has" if len(calcs) == 1 else "have"))
+
+    def _to_free_category(self, calc):
+        # type: (PlannedCalc) -> None
+        recipe = self.app.get_recipe(calc.recipe_name)
+        taken = {run_folders.key(f) for f in (
+            c.rundir if c.job_id else self._folder_of(c)
+            for c in self.app.project.planned_calcs if c is not calc) if f}
+
+        calc.category = run_folders.free_category(
+            calc.category, lambda category: run_folders.key(run_folders.folder(
+                calc.molecule_filename, category, recipe)) in taken)
+        calc.exported = False
+
+    def _finished_in(self, folder, calc):
+        # type: (str, PlannedCalc) -> tuple
+        def read(path):
+            """Like orca_parser.read_tail, but no file is read twice."""
+            try:
+                st = os.stat(path)
+            except OSError:
+                return ""
+            key = (path, st.st_mtime, st.st_size)
+            if key not in self._tail_ended:
+                self._tail_ended[key] = orca_parser.read_tail(path)[-4000:]
+            return self._tail_ended[key]
+        return run_folders.finished_outputs(os.path.join(self.app.project.root(), folder),
+                                            calc.molecule_filename, read=read)
+
+    def _without_replacing(self, calcs, verb, ask=True):
+        # type: (list, str, bool) -> Optional[list]
+        """Those of `calcs` that may go ahead with `verb` ("build", "submit", "run").
+        Asks before finished results are replaced; None if the user cancels. Without
+        `ask` they are left out. `_log_left_out` then says what was."""
+        free, held = run_folders.check(
+            calcs, self.app.project.planned_calcs,
+            folder_of=lambda c: (c.rundir if verb != "build" and c.exported else None)
+            or self._folder_of(c),
+            is_active=lambda c: self._own_state(c)[3],
+            finished_in=self._finished_in,
+            allowed=lambda c: self._may_replace.get(c.id, ()))
+        self._left_out = [h for h in held if h.kind != run_folders.RESULTS]
+        results = [h for h in held if h.kind == run_folders.RESULTS]
+        if results:
+            answer = results_dialog.LEAVE if not ask else results_dialog.ask(
+                self, results, len(calcs), verb, self._name_of)
+            if answer is None:
+                return None
+            if answer == results_dialog.REPLACE:
+                for h in results:
+                    self._may_replace[h.calc.id] = h.files
+                go = {c.id for c in free} | {h.calc.id for h in results}
+                free = [c for c in calcs if c.id in go]
+            else:
+                self._left_out += results
+        return free
+
+    def _log_left_out(self):
+        # type: () -> str
+        """Write down what `_without_replacing` left out. Returns the words for the
+        status line, "" if there was nothing."""
+        for h in self._left_out:
+            self._log("LEFT OUT {}: {}".format(
+                self._name_of([h.calc]), run_folders.why(h, lambda c: self._name_of([c]))))
+        n, self._left_out = len(self._left_out), []
+        return " {} left out, see the log.".format(n) if n else ""
+
+    def _stop_at_results(self, calc, folder):
+        # type: (PlannedCalc, str) -> None
+        """The last check, in the one function that writes an input: whoever got
+        here without asking does not get further."""
+        _free, held = run_folders.check(
+            [calc], self.app.project.planned_calcs, folder_of=lambda c: folder if c is calc
+            else self._folder_of(c), is_active=lambda c: self._own_state(c)[3],
+            finished_in=self._finished_in,
+            allowed=lambda c: self._may_replace.get(c.id, ()))
+        if held:
+            raise ValueError(run_folders.why(held[0], lambda c: self._name_of([c])))
 
     def _target_key(self, calc):
         """A key for the directory a calc builds into: two calcs with the same
@@ -1265,19 +1404,32 @@ class CalculationsTab(ttk.Frame):
     # ------------------------------------------------------------- build
 
     def on_build(self):
-        self._build_calcs(self._selected_or_all())
+        # With nothing selected, Build means "what still has to be built". Finished
+        # ones are passed over then: nobody asked for them.
+        self._build_calcs(self._selected_or_all(), ask=bool(self.tree.selection()))
 
-    def _build_calcs(self, targets):
-        # type: (List[PlannedCalc]) -> int
+    def _build_calcs(self, targets, ask=True):
+        # type: (List[PlannedCalc], bool) -> int
         """Build `targets` (write .inp + .slurm). Returns how many were built."""
+        n_all = len(targets)
+        targets = self._without_replacing(
+            [c for c in targets if not self._own_state(c)[3]], "build", ask=ask)
+        if targets is None:
+            return 0
+        n_active = n_all - len(targets) - len(self._left_out)
         self._log_clear()
+        left_out = self._log_left_out()
+        if n_active:
+            self._log("{} not rebuilt: the job is queued or running.".format(
+                "1 calculation was" if n_active == 1 else
+                "{} calculations were".format(n_active)))
         try:
             template = slurm_mod.load_template()
         except Exception as e:
             messagebox.showerror("Slurm template missing", str(e))
             return 0
         self._note_template_fixes()
-        n_ok = n_skip = 0
+        n_ok, n_skip = 0, n_active
         slurm_paths = []  # type: List[str]
         pd = ProgressDialog(self, "Building calculations", total=len(targets)) if targets else None
         for calc in targets:
@@ -1288,11 +1440,6 @@ class CalculationsTab(ttk.Frame):
                     break
             mol = self.app.project.molecule_by_filename(calc.molecule_filename)
             recipe = self.app.get_recipe(calc.recipe_name)
-            # Guard: never overwrite a live job's input.
-            if self._own_state(calc)[3]:
-                self._log("SKIP {}: job is active, not rebuilding".format(self._short(calc)))
-                n_skip += 1
-                continue
             # Guard: conditional gate from a workflow Condition node.
             gst = self._gate_status(calc)
             if gst == "closed":
@@ -1332,13 +1479,14 @@ class CalculationsTab(ttk.Frame):
                 self._log("submit_all.sh failed: {}".format(e))
         self.app.mark_dirty()
         self.refresh()
-        self.app.set_status("Build: {} ok, {} skipped.".format(n_ok, n_skip))
+        self.app.set_status("Build: {} ok, {} skipped.{}".format(n_ok, n_skip, left_out))
         return n_ok
 
     def _build_one(self, calc, mol, recipe, slurm_template, xyz_ref=None, preamble=""):
         mol.require_charge()
         root = self.app.project.root()
         target_dir_rel = self._target_dir(calc, mol, recipe)  # sanitised components
+        self._stop_at_results(calc, target_dir_rel)
         target_dir_abs = os.path.join(root, target_dir_rel)
         os.makedirs(target_dir_abs, exist_ok=True)
 
@@ -1522,6 +1670,13 @@ class CalculationsTab(ttk.Frame):
                                  "sbatch isn't available here — submit only works on the cluster "
                                  "login node. You can still run submit_all.sh manually.")
             return
+        candidates = self._without_replacing(candidates, "submit")
+        if candidates is None:
+            return
+        left_out = self._log_left_out()
+        if not candidates:
+            self.app.set_status("Nothing submitted." + left_out)
+            return
         # Advisory: warn about derived calcs whose parent isn't done.
         not_ready = []
         for c in candidates:
@@ -1556,7 +1711,7 @@ class CalculationsTab(ttk.Frame):
         self.app.mark_dirty()
         self._note_jobs(n_ok, "submitted")
         self.on_refresh_status()
-        self.app.set_status("Submitted {}/{} job(s).".format(n_ok, len(candidates)))
+        self.app.set_status("Submitted {}/{} job(s).{}".format(n_ok, len(candidates), left_out))
 
     def _note_jobs(self, n, what):
         # type: (int, str) -> None
@@ -1821,6 +1976,18 @@ class CalculationsTab(ttk.Frame):
         if not ids:
             return
         self._squeue_states = slurm_runtime.query_states()
+        # Finished ones and running jobs are passed over below; the others must not
+        # write over results.
+        go = self._without_replacing(
+            [c for c in map(self.app.project.calc_by_id, ids)
+             if not self._own_state(c)[2] and not self._own_state(c)[3]], "submit")
+        if go is None:
+            return
+        stay = {h.calc.id for h in self._left_out}
+        ids = [i for i in ids if i not in stay]
+        if not go:
+            self.app.set_status("Nothing submitted." + self._log_left_out())
+            return
         if not messagebox.askyesno(
                 "Submit unattended",
                 "Submit {} calculation(s) as a SLURM dependency chain?\n\n"
@@ -1828,9 +1995,10 @@ class CalculationsTab(ttk.Frame):
                 "node becomes a check inside the job. SLURM runs the whole pipeline on its "
                 "own — you can close Orcastrator (and MobaXterm) once it's submitted.\n\n"
                 "Note: merged Report files are written by the app, so reopen the project and "
-                "use the Report tab once the jobs are done.".format(len(ids))):
+                "use the Report tab once the jobs are done.".format(len(go))):
             return
         self._log_clear()
+        left_out = self._log_left_out()
         jobmap = {}   # calc id -> job id (submitted, or already active, in this batch)
         n_sub = n_skip = n_done = 0
         delay = self._submit_delay_s()
@@ -1931,8 +2099,8 @@ class CalculationsTab(ttk.Frame):
         self._note_jobs(n_sub, "submitted")
         self.on_refresh_status()
         self.app.set_status(
-            "Unattended: {} submitted, {} skipped, {} already done — safe to disconnect."
-            .format(n_sub, n_skip, n_done))
+            "Unattended: {} submitted, {} skipped, {} already done — safe to disconnect.{}"
+            .format(n_sub, n_skip, n_done, left_out))
 
     def _unattended_parent_xyz(self, parent, mol, root):
         """Absolute path to a parent calc's optimised geometry (ORCA writes
@@ -1992,6 +2160,13 @@ class CalculationsTab(ttk.Frame):
                 "result aren't re-run (rebuild them to run again). Calcs whose workflow "
                 "condition failed are skipped.")
             return
+        candidates = self._without_replacing(candidates, "run")
+        if candidates is None:
+            return
+        left_out = self._log_left_out()
+        if not candidates:
+            self.app.set_status("Nothing started." + left_out)
+            return
         orca = self._ensure_orca_path()
         if not orca:
             return
@@ -2040,7 +2215,8 @@ class CalculationsTab(ttk.Frame):
         self.app.mark_dirty()
         self._note_jobs(n, "started")
         self.refresh()
-        self.app.set_status("Local run: {} job(s) queued ({} at a time).".format(n, conc))
+        self.app.set_status("Local run: {} job(s) queued ({} at a time).{}".format(
+            n, conc, left_out))
         self._start_local_poll()
 
     def on_stop_local(self):
@@ -2157,8 +2333,18 @@ class CalculationsTab(ttk.Frame):
         else:
             # Know which jobs are genuinely still queued before deciding what to resume.
             self._squeue_states = slurm_runtime.query_states()
+        go = self._without_replacing(
+            [c for c in map(self.app.project.calc_by_id, ids)
+             if not self._own_state(c)[2] and not self._own_state(c)[3]], "run")
+        if go is None:
+            self._pipeline_ids = set()
+            return
+        self._pipeline_ids -= {h.calc.id for h in self._left_out}
         n_resume = self._rearm_pipeline()
         self._log_clear()
+        left_out = self._log_left_out()
+        if left_out:
+            self.app.set_status("Pipeline started." + left_out)
         self._log("Pipeline started: {} calc(s) under automatic control{}.".format(
             len(ids), " (resuming {} unfinished)".format(n_resume) if n_resume else ""))
         self._note_jobs(len(ids), "started")

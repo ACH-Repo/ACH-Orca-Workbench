@@ -35,6 +35,10 @@ NODE_W = 200
 # False: the node that was selected stays selected.
 SELECT_ADDED_NODE = True
 
+MIN_ZOOM = 0.3          # the smallest zoom there is
+READABLE_ZOOM = 0.6     # the smallest one that adding a node leads to by itself
+VIEW_MARGIN = 20        # pixels kept free around what is brought into view
+
 TITLE_H = 22
 SUMMARY_H = 20   # band under the title for the config summary (recipe / mode / …)
 PORT_H = 20
@@ -231,6 +235,7 @@ class WorkflowTab(ttk.Frame):
         for k in ("<minus>", "<KP_Subtract>"):
             self.canvas.bind(k, lambda e: self._zoom_center(1 / 1.1))
         self.canvas.bind("<Key-0>", lambda e: self._reset_view())
+        self.canvas.bind("<Home>", lambda e: self._fit_all())
         self.canvas.bind("<Enter>", lambda e: self.canvas.focus_set())
         self.canvas.bind("<Delete>", lambda e: self._delete_selected())
         self.canvas.bind("<Control-a>", self._on_select_all)
@@ -1621,6 +1626,7 @@ class WorkflowTab(ttk.Frame):
                 self._try_add_edge(sn, sp, node.id, dp)
             else:
                 self.app.set_status("Added {} (no matching input to connect).".format(node.label))
+            self._show_added(node)
             self._select_only(node.id)
         self._redraw()
 
@@ -2067,6 +2073,7 @@ class WorkflowTab(ttk.Frame):
             self.wf.add_edge(idmap[ed["src_node"]], ed["src_port"],
                              idmap[ed["dst_node"]], ed["dst_port"])
         self._commit()
+        self._show_added(self.wf.node(new_ids[-1]))
         self._sel_nodes = new_ids
         self._sel_edge = None
         self._redraw()
@@ -2241,9 +2248,64 @@ class WorkflowTab(ttk.Frame):
         self._redraw()
         return "break"
 
+    def _bounds(self):
+        """(x0, y0, x1, y1) around everything on the canvas, None if it is empty."""
+        rects = [self._node_rect(n) for n in self.wf.nodes]
+        if not rects:
+            return None
+        return (min(r[0] for r in rects), min(r[1] for r in rects),
+                max(r[0] + r[2] for r in rects), max(r[1] + r[3] for r in rects))
+
+    def _fit_all(self):
+        """Home: the whole graph in the middle of the canvas, at most at its normal
+        size, however small that makes it."""
+        box, width, height = self._bounds(), self.canvas.winfo_width(), self.canvas.winfo_height()
+        if box is None or width < 50 or height < 50:
+            return "break"
+        self._zoom = max(MIN_ZOOM, min(1.0, self._zoom_for(box)))
+        self._ox = (width - (box[0] + box[2]) * self._zoom) / 2.0
+        self._oy = (height - (box[1] + box[3]) * self._zoom) / 2.0
+        self._redraw()
+        return "break"
+
+    def _zoom_for(self, box):
+        """The zoom at which `box` just fits the canvas, with a margin."""
+        return min((self.canvas.winfo_width() - 2 * VIEW_MARGIN) / max(1.0, box[2] - box[0]),
+                   (self.canvas.winfo_height() - 2 * VIEW_MARGIN) / max(1.0, box[3] - box[1]))
+
+    def _show_added(self, node):
+        """After `node` was added: zoom out, and move the view, just so far that
+        everything can be seen. Never in, and not below READABLE_ZOOM: from there on
+        only the new node is brought into view."""
+        box, width, height = self._bounds(), self.canvas.winfo_width(), self.canvas.winfo_height()
+        if width < 50 or height < 50:
+            return                      # not on the screen yet
+        fits = self._zoom_for(box)
+        zoom = min(self._zoom, max(fits, READABLE_ZOOM))
+        if zoom < self._zoom:
+            cx, cy = self._s2w(width / 2.0, height / 2.0)
+            self._zoom = zoom
+            self._ox, self._oy = width / 2.0 - cx * zoom, height / 2.0 - cy * zoom
+        if zoom <= fits:
+            self._bring_into_view(box)
+        else:
+            x, y, w, h = self._node_rect(node)
+            self._bring_into_view((x, y, x + w, y + h))
+
+    def _bring_into_view(self, box):
+        """Move the view just so far that all of `box` (world units) can be seen."""
+        left, top = self._w2s(box[0], box[1])
+        right, bottom = self._w2s(box[2], box[3])
+        # To the right and to the bottom first: if it is too large, its upper left
+        # corner is what stays in view.
+        dx = min(0, self.canvas.winfo_width() - VIEW_MARGIN - right)
+        dy = min(0, self.canvas.winfo_height() - VIEW_MARGIN - bottom)
+        self._ox += dx + max(0, VIEW_MARGIN - (left + dx))
+        self._oy += dy + max(0, VIEW_MARGIN - (top + dy))
+
     def _zoom_at(self, sx, sy, factor):
         z0 = self._zoom
-        z1 = max(0.3, min(3.0, z0 * factor))
+        z1 = max(MIN_ZOOM, min(3.0, z0 * factor))
         if abs(z1 - z0) < 1e-6:
             return
         # keep the world point under the cursor fixed on screen
@@ -2322,6 +2384,7 @@ class WorkflowTab(ttk.Frame):
             menu.add_command(label="Add image from file...",
                              command=lambda: self._add_image_from_file())
             menu.add_separator()
+            menu.add_command(label="Fit all  (Home)", command=self._fit_all)
             menu.add_command(label="Select all  (Ctrl+A)", command=self._on_select_all)
             menu.add_command(label="Clear selection", command=self._clear_selection)
         try:
@@ -2335,6 +2398,7 @@ class WorkflowTab(ttk.Frame):
         if ntype:
             node = self.wf.add_node(ntype, cx, cy)
             self._commit()
+            self._show_added(node)
             self._select_only(node.id)
 
     def _disconnect_node(self, node_id):
@@ -2466,6 +2530,7 @@ class WorkflowTab(ttk.Frame):
         if ntype:
             node = self.wf.add_node(ntype, cx, cy)
             self._commit()
+            self._show_added(node)
             self._select_only(node.id)
         return "break"
 
@@ -2608,6 +2673,7 @@ class WorkflowTab(ttk.Frame):
             else:
                 node = self._add_after(before, ntype)
             self._commit()
+            self._show_added(node)
             if SELECT_ADDED_NODE or before is None:
                 self._select_only(node.id)
             else:
@@ -2639,22 +2705,7 @@ class WorkflowTab(ttk.Frame):
                     node.y = ny + nh + 20.0
                     moved = True
                     break
-        self._scroll_to(node)
         return node
-
-    def _scroll_to(self, node):
-        """Move the view just so far that all of `node` can be seen."""
-        x, y, w, h = self._node_rect(node)
-        left, top = self._w2s(x, y)
-        right, bottom = self._w2s(x + w, y + h)
-        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
-        if width < 50 or height < 50:
-            return                      # not on the screen yet
-        margin = 20
-        self._ox -= max(0, right + margin - width)
-        self._oy -= max(0, bottom + margin - height)
-        self._ox += max(0, margin - self._w2s(x, y)[0])
-        self._oy += max(0, margin - self._w2s(x, y)[1])
 
     def _frame_selection(self):
         """C: draw a titled Frame around the selected real nodes. The frame then

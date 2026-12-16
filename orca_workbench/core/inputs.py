@@ -16,7 +16,6 @@ import datetime
 import json
 import os
 import re
-import shutil
 import sys
 from typing import Dict, List, Optional
 
@@ -165,23 +164,6 @@ def save_recipe(recipe, dirpath):
 # The folder beside a project file for recipes that belong to that project only.
 # In `Project.recipe_dirs` it stands as this relative name.
 PROJECT_RECIPES = "recipes"
-
-
-def copy_project_recipes(old_root, new_root):
-    # type: (str, str) -> int
-    """The project was saved in another folder: copy its own recipes there.
-    Existing files are left alone. Returns how many were copied."""
-    src, dst = os.path.join(old_root, PROJECT_RECIPES), os.path.join(new_root, PROJECT_RECIPES)
-    if not os.path.isdir(src) or \
-            os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(dst)):
-        return 0
-    n = 0
-    for name in sorted(os.listdir(src)):
-        if name.endswith(".json") and not os.path.exists(os.path.join(dst, name)):
-            os.makedirs(dst, exist_ok=True)
-            shutil.copyfile(os.path.join(src, name), os.path.join(dst, name))
-            n += 1
-    return n
 
 
 def _safe_filename(name):

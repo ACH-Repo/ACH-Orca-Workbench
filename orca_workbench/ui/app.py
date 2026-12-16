@@ -20,6 +20,7 @@ from orca_workbench.core import features
 from orca_workbench.core import theme as theme_mod
 from orca_workbench.core import undo as undo_mod
 from orca_workbench.core import inputs as inputs_mod
+from orca_workbench.core import move_project
 from orca_workbench.core.inputs import Recipe
 from orca_workbench.core.project import (
     LEGACY_PROJECT_EXT, PROJECT_EXT, TEMPSAVE_NAME, Molecule, Project, find_tempsave,
@@ -657,13 +658,8 @@ class App(object):
         # F5 = refresh status of the current tab. On the Workflow tab, refresh the
         # graph in place (no tab switch); otherwise refresh (and show) the
         # Calculations tab. _select_tab builds it if it's still a lazy placeholder.
-        wt = getattr(self, "workflow_tab", None)
-        try:
-            on_workflow = wt is not None and str(wt) == self.notebook.select()
-        except Exception:
-            on_workflow = False
-        if on_workflow and hasattr(wt, "on_refresh_status"):
-            wt.on_refresh_status()
+        if self.current_tab() == "workflow_tab":
+            self._ensure_tab("workflow_tab").on_refresh_status()
             return
         self._select_tab("calculations_tab")
         ct = getattr(self, "calculations_tab", None)
@@ -1092,14 +1088,21 @@ class App(object):
                 "Replace file?", "{} already exists.\n\nReplace it?".format(path)):
             return False
         old_root = self.project.root()
+        new_root = os.path.dirname(os.path.abspath(path))
+        along = move_project.plan(self.project, old_root, new_root)
+        if along.in_the_way and not messagebox.askyesno(
+                "Replace files?",
+                "{} already holds other files with the names this project needs, for example "
+                "{}. They probably belong to another project.\n\nReplace {} file(s)?".format(
+                    new_root, along.in_the_way[0], len(along.in_the_way))):
+            return False
         try:
             save_project(self.project, path)
         except Exception as e:
             messagebox.showerror("Save failed", str(e))
             return False
+        errors = move_project.copy(along.structures + along.others, old_root, new_root)
         if inputs_mod.PROJECT_RECIPES in self.project.recipe_dirs:
-            # The project's own recipes lie beside its file, so they go along.
-            inputs_mod.copy_project_recipes(old_root, self.project.root())
             self.reload_recipes()
         # If we were autosaving to a scratch tempsave, it's now superseded — remove it
         # so it doesn't linger and re-prompt on the next launch in this folder.
@@ -1111,8 +1114,19 @@ class App(object):
         if (is_legacy_project_path(prev) and not is_tempsave_path(prev)
                 and not is_legacy_project_path(path)):
             note = " (the old {} is left as it was)".format(os.path.basename(prev))
+        if not self._same_folder(old_root, new_root):
+            note += ". " + move_project.summary(along, self.project, old_root)
+            self.refresh_all_tabs()     # the results are looked for in the new folder
         self.set_status("Saved {}{}".format(path, note))
+        if errors:
+            messagebox.showerror("Not everything was copied",
+                                 "The project was saved, but {} file(s) could not be copied:"
+                                 "\n\n{}".format(len(errors), "\n".join(errors[:10])))
         return True
+
+    @staticmethod
+    def _same_folder(a, b):
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
     def on_archive_export(self):
         """Bundle the whole project (+ generated figures) into one tar/zip."""

@@ -45,6 +45,14 @@ _FINAL_E = re.compile(r"FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+)")
 _RMS_GRAD = re.compile(r"RMS gradient\s+(-?\d+\.\d+)\s+-?\d+\.\d+\s+(?:YES|NO)")
 _MAX_GRAD = re.compile(r"MAX gradient\s+(-?\d+\.\d+)\s+-?\d+\.\d+\s+(?:YES|NO)")
 _TERM_OK = re.compile(r"\*\*\*\*\s*ORCA TERMINATED NORMALLY\s*\*\*\*\*")
+
+
+def ended_normally(text):
+    # type: (str) -> bool
+    """Whether the end of an ORCA output says that ORCA finished its work."""
+    return bool(_TERM_OK.search(text or ""))
+
+
 _ERROR = re.compile(
     r"(ORCA finished by error|aborting the run|ORCA TERMINATED ABNORMALLY|"
     r"SCF NOT CONVERGED AFTER)",

@@ -17,6 +17,7 @@ import subprocess
 
 from orca_workbench.core import config as config_mod
 from orca_workbench.core import inputs as inputs_mod
+from orca_workbench.core import run_folders
 from orca_workbench.core import slurm as slurm_mod
 from orca_workbench.core import slurm_runtime
 
@@ -40,6 +41,11 @@ def run_infile(inp_path, cores=None, usermail=None, force=None):
     except OSError as e:
         return "error: could not read {}: {}".format(inp_name, e)
     cores = cores or inputs_mod.parse_cores(inp_text)
+    done = run_folders.finished_outputs(rundir, base, only_this=True)
+    if done:
+        return ("error: {} already holds finished results ({}), and running {} again would "
+                "replace them. Rename or delete them first, or copy the input into another "
+                "folder.".format(rundir or ".", ", ".join(done), inp_name))
 
     use_slurm = slurm_runtime.sbatch_available() if force is None else (force == "slurm")
     if use_slurm:

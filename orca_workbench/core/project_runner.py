@@ -33,8 +33,10 @@ from orca_workbench.core import geomspec as geomspec_mod
 from orca_workbench.core import inputs as inputs_mod
 from orca_workbench.core import orca_parser
 from orca_workbench.core import provenance as provenance_mod
+from orca_workbench.core import run_folders
 from orca_workbench.core import slurm as slurm_mod
 from orca_workbench.core import slurm_runtime
+from orca_workbench.core import workflow as workflow_mod
 from orca_workbench.core import workflow_expand
 from orca_workbench.core.coords import read_xyz
 from orca_workbench.core.project import load_project
@@ -61,12 +63,7 @@ def _resolve_recipe_dirs(project):
     return out
 
 
-def target_dir_rel(calc, mol, recipe):
-    """The run directory (relative to the project root) a calc builds into —
-    calcs/<mol>/<category>/<calctype>/<method>[/<variant>], each component
-    sanitised (matches the GUI's _target_dir)."""
-    parts = [mol.filename, calc.category] + list(recipe.path_parts())
-    return "/".join(["calcs"] + [inputs_mod.safe_path_component(p) for p in parts])
+target_dir_rel = run_folders.target_folder     # the same in the app and here
 
 
 def order_dependency_first(calcs):
@@ -265,19 +262,18 @@ class ProjectRunner(object):
         return gen, failed
 
     # -- workflow expansion -------------------------------------------------
+    def _out_tail(self, calc):
+        """The end of the calc's ORCA output, "" if there is none."""
+        if not calc.rundir:
+            return ""
+        op = slurm_runtime.find_output_file(self._abs(calc.rundir), calc.molecule_filename,
+                                            calc.job_id, replaced=calc.replaced_job_ids())
+        return orca_parser.read_tail(op) if op else ""
+
     def _calc_done(self, calc):
         """Whether a calc has already finished (its .out terminated normally) —
         so re-expanding a project keeps finished steps verbatim."""
-        if not calc.rundir:
-            return False
-        op = slurm_runtime.find_output_file(self._abs(calc.rundir), calc.molecule_filename,
-                                            calc.job_id, replaced=calc.replaced_job_ids())
-        if not op or not os.path.isfile(op):
-            return False
-        try:
-            return bool(orca_parser._TERM_OK.search(orca_parser.read_tail(op)))
-        except OSError:
-            return False
+        return orca_parser.ended_normally(self._out_tail(calc))
 
     def expand(self):
         """Expand the project's Workflow graph into PlannedCalcs (materialising
@@ -310,6 +306,55 @@ class ProjectRunner(object):
                 good.append(c)
         return order_dependency_first(good), skipped
 
+    def _leave_out_results(self, calcs, use_slurm):
+        """Leave out what would write over finished results or over the files of a
+        job that is still running: there is nobody here to ask. Also fills
+        `self._jobs`, the job numbers later ones can wait for. Returns
+        (calcs to run, number left out)."""
+        self._jobs = {}
+        states = (slurm_runtime.query_states() if use_slurm else None) or {}
+
+        def folder_of(c):
+            mol = self.project.molecule_by_filename(c.molecule_filename)
+            rec = self.recipe(c.recipe_name)
+            return target_dir_rel(c, mol, rec) if mol and rec else c.rundir
+
+        def name(c):
+            return "{} / {}".format(c.molecule_filename, c.recipe_name)
+
+        rest, n = [], 0
+        for c in calcs:
+            if c.job_id in states:
+                self._jobs[c.id] = c.job_id
+                self.log("LEFT OUT {}: its job {} is queued or running".format(
+                    name(c), c.job_id))
+                n += 1
+            else:
+                rest.append(c)
+        free, held = run_folders.check(
+            rest, self.project.planned_calcs, folder_of,
+            is_active=lambda c: c.job_id in states,
+            finished_in=lambda folder, c: run_folders.finished_outputs(
+                self._abs(folder), c.molecule_filename))
+        for h in held:
+            self.log("LEFT OUT {}: {}".format(name(h.calc), run_folders.why(h, name)))
+        if any(h.kind == run_folders.RESULTS for h in held):
+            self.log("Finished results are never replaced here. To calculate one of them "
+                     "again, rename or delete its folder first, or submit it in the app.")
+        return free, n + len(held)
+
+    def _gate_closed(self, calc):
+        """Whether the condition of `calc` is already known not to be met."""
+        gate = getattr(calc, "gate", None)
+        source = self.project.calc_by_id(gate.get("source")) if gate else None
+        if source is None or source.id in self._jobs or not self._calc_done(source):
+            return False
+        path = slurm_runtime.find_output_file(self._abs(source.rundir), source.molecule_filename,
+                                              source.job_id, replaced=source.replaced_job_ids())
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return workflow_mod.gate_outcome(gate.get("predicate", "terminated_ok"), True,
+                                             fh.read()) == "closed"
+
     def execute(self, force=None, expand=True, confirm=None):
         """Generate any missing geometries, expand the Workflow (unless `expand` is
         False), list the plan, then build + run/submit the project. `force` is None
@@ -330,6 +375,14 @@ class ProjectRunner(object):
         use_slurm = (slurm_runtime.sbatch_available() if force is None
                      else force == "slurm")
         mode = "slurm" if use_slurm else "local"
+        calcs, left_out = self._leave_out_results(calcs, use_slurm)
+        for c in [c for c in calcs if self._gate_closed(c)]:
+            self.log("SKIP {}: condition not met".format(c.molecule_filename))
+            calcs.remove(c)
+            left_out += 1
+        if not calcs:
+            return {"built": 0, "launched": 0, "skipped": len(skipped) + left_out, "mode": mode,
+                    "failed": 0, "nothing_left": True}
         # List the dependency-ordered plan so the user sees exactly what will run
         # (and can confirm it, with --confirm).
         self.log("")
@@ -347,8 +400,8 @@ class ProjectRunner(object):
             return {"built": 0, "launched": 0, "skipped": len(skipped), "mode": None,
                     "message": "cancelled by user"}
         if use_slurm:
-            return self._execute_slurm(calcs, len(skipped))
-        return self._execute_local(calcs, len(skipped))
+            return self._execute_slurm(calcs, len(skipped) + left_out)
+        return self._execute_local(calcs, len(skipped) + left_out)
 
     def _execute_local(self, calcs, n_skipped):
         """Run each calc with a local ORCA, in dependency order, embedding a
@@ -401,7 +454,7 @@ class ProjectRunner(object):
             return {"built": 0, "launched": 0, "skipped": n_skipped, "mode": "slurm",
                     "message": "slurm template missing: {}".format(e)}
         mail = config_mod.get("usermail", "") or ""
-        jobmap = {}   # calc id -> job id
+        jobmap = dict(self._jobs)   # calc id -> job id, from the ones already queued
         built = submitted = failed = 0
         for c in calcs:
             mol = self.project.molecule_by_filename(c.molecule_filename)
@@ -484,6 +537,9 @@ def execute_project_file(path, force=None, log=None, save=True, expand=True, con
             log("warning: could not save project after execution: {}".format(e))
     if summary.get("message") and not summary.get("built"):
         return "error: " + summary["message"]
+    if summary.get("nothing_left"):
+        return "nothing to do: all {} calc(s) were left out (see above)".format(
+            summary["skipped"])
     return ("{} calc(s) built, {} {} ({} skipped, {} failed)".format(
         summary.get("built", 0), summary.get("launched", 0),
         "submitted" if summary.get("mode") == "slurm" else "run locally",
