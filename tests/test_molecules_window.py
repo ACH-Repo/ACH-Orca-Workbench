@@ -501,9 +501,12 @@ def test_a_window_of_a_child_process_is_seen():
     import time
     from orca_workbench.core import procs
     code = ("import subprocess, sys; subprocess.call([sys.executable, '-c', "
-            "'import tkinter; r = tkinter.Tk(); r.geometry(\"60x40+0+0\"); r.after(4000, "
+            "'import own_desktop; assert own_desktop.move_here(); "
+            "import tkinter; r = tkinter.Tk(); r.geometry(\"60x40+0+0\"); r.after(4000, "
             "r.destroy); r.mainloop()'])")
-    child = subprocess.Popen([sys.executable, "-c", code], **procs.hidden())
+    child = subprocess.Popen([sys.executable, "-c", code],
+                             env=dict(os.environ, PYTHONPATH=os.path.dirname(__file__)),
+                             **procs.hidden())
     try:
         assert procs.has_window(child.pid) is False
         end = time.time() + 8

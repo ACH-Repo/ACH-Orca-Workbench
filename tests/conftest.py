@@ -5,11 +5,19 @@ user's `~/.orca_workbench.json` and log are neither read nor written), no
 SLURM, and message boxes that answer by themselves and are recorded. Any error
 inside a button, menu entry or `after` call fails the test. Without a display
 the tests that use it are skipped.
+
+Nothing of this appears on the screen of whoever runs the tests: on Windows all
+windows are opened on a desktop of their own (`own_desktop.py`).
 """
 
 import os
 
 import pytest
+
+import own_desktop
+
+# Before anything can make a window in this thread.
+OUT_OF_SIGHT = own_desktop.move_here()
 
 
 class Boxes(object):
@@ -80,9 +88,12 @@ class Gui(object):
 
 
 def _new_tk(tk):
-    """A Tk root. Opening many in one process sometimes fails on Windows with
+    """A Tk root. Never on the user's screen. Opening many in one process sometimes fails on Windows with
     "couldn't read file ... .tcl"; the next try works."""
     import time
+    if not OUT_OF_SIGHT:
+        pytest.skip("no desktop of its own for the windows; set {}=1 to run this test on "
+                    "the screen".format(own_desktop.SHOW))
     for attempt in range(6):
         try:
             return tk.Tk()
