@@ -68,6 +68,12 @@ off the core path and gracefully degradable.
   `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>` trailer.
 - Install a branch on the gateway to test:
   `pip install --user --force-reinstall --no-deps "https://github.com/ACH-Repo/ACH-Orca-Workbench/archive/refs/heads/<branch>.tar.gz"`
+- **Pop-up windows sparingly** (Christian, 2026-12-16: "We should use these sorts of
+  additional pop-ups sparsely because they block workflow. It should not get in the
+  way of a person who knows their stuff."). What can wait goes into a line above the
+  table (`ui/notice.py`) and a row colour, what needs no action into the status line.
+  A window only where an answer is needed to go on, or before something is lost
+  (delete, overwrite, submit).
 - **ASCII-only button labels** — ThinLinc's font stack lacks glyphs like ▶ ■ →
   (they render as literal `▶`). Use `>`, `>>`, `->`, `...`. (Greek σ/δ and
   cm⁻¹ in plot labels are semantic; left as-is unless they break.)
