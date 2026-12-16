@@ -12,22 +12,35 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import List, Optional
 
+from orca_workbench import APP_NAME
 from orca_workbench.core import config as config_mod
 from orca_workbench.core import coords as coords_mod
 from orca_workbench.core import geometry_edit
 from orca_workbench.core import molom_link
 from orca_workbench.core import resolve as resolve_mod
 from orca_workbench.core import roundtrip as roundtrip_mod
+from orca_workbench.core import rowcopy
 from orca_workbench.core import species as species_mod
 from orca_workbench.core.project import Molecule
 from orca_workbench.ui import charge_dialog
 from orca_workbench.ui import extprog as extprog_mod
 from orca_workbench.ui import geometry_trip
+from orca_workbench.ui import notice
 from orca_workbench.ui import starting as starting_mod
 from orca_workbench.ui.depict import smiles_to_photoimage
 from orca_workbench.ui.modal import fit_to_content, make_modal
-from orca_workbench.ui.shortcuts import install_text_shortcuts, install_tree_shift_select
+from orca_workbench.ui.shortcuts import (forget_edits, install_text_shortcuts,
+                                         install_tree_shift_select)
+from orca_workbench.ui.text_report import TextReportWindow
 from orca_workbench.ui.tooltip import tip
+
+
+def _many(rows):
+    # type: (list) -> str
+    """"'000'" for one molecule (or file name), "3 molecules" for more."""
+    if len(rows) == 1:
+        return "'{}'".format(getattr(rows[0], "filename", rows[0]))
+    return "{} molecules".format(len(rows))
 
 
 def imported_stem(base, idx, multi):
@@ -93,9 +106,11 @@ class MoleculesTab(ttk.Frame):
         # Row whose charge the user is entering for the first time (it was unknown):
         # the multiplicity follows the number of electrons until it is typed itself.
         self._auto_mult_row = None  # type: Optional[str]
+        self._form_of = None        # the molecule the fields show
         # Molecules whose .xyz comment line is behind the record (see _sync_comments).
         self._comment_behind = []
         self._comment_after = None
+        self._lock_strokes = 0      # one drag over the Lock column is one undo step
         # Depiction cache {smiles: PhotoImage} so switching rows is instant.
         self._depict_cache = {}
         self._depict_image = None  # current displayed image (kept from GC)
@@ -113,18 +128,18 @@ class MoleculesTab(ttk.Frame):
         b_gen_all = ttk.Button(toolbar, text="Generate Pending", command=self.on_generate_all)
         b_import = ttk.Button(toolbar, text="Import files...", command=self.on_import_files)
         b_import_dir = ttk.Button(toolbar, text="Import folder...", command=self.on_import_folder)
-        b_paste = ttk.Button(toolbar, text="Paste SMILES...", command=self.on_paste_smiles)
+        b_paste = ttk.Button(toolbar, text="Paste SMILES...", command=self.on_paste)
         b_name = ttk.Button(toolbar, text="Add by name...", command=self.on_add_by_name)
         for b in (b_add, b_remove, b_gen, b_gen_all, b_import, b_import_dir, b_paste, b_name):
             b.pack(side=tk.LEFT, padx=2)
         tip(b_name, "Find a molecule by name, CAS number, InChI or SMILES on the web (OPSIN, "
                     "PubChem). Shortcut: Ctrl+Shift+N.")
-        tip(b_paste, "Add molecules from a SMILES list or .xyz text on the clipboard. "
-                     "Shortcut: Ctrl+V in the list.")
+        tip(b_paste, "Add molecules from copied rows, a SMILES list or .xyz text on the "
+                     "clipboard. Shortcut: Ctrl+V in the list.")
         tip(b_add, "Add an empty molecule. Type a SMILES on the right, or double-click its row "
                    "to draw it.")
         tip(b_remove, "Remove the selected molecules and their planned calculations (Delete). "
-                      "The .xyz files stay on disk.")
+                      "Ctrl+Z brings them back.")
         tip(b_gen, "Make 3D coordinates from the SMILES of the selected molecules "
                    "(Ctrl+Enter).")
         tip(b_gen_all, "Make 3D coordinates for every molecule that has a SMILES but no "
@@ -136,7 +151,9 @@ class MoleculesTab(ttk.Frame):
         paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         paned.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
         self.paned = paned
-        # Which molecule is open in the 3D editor, and what came back from it.
+        # Lines above the table: molecules without a charge, files that could not be
+        # read. Below them: which molecule is open in the 3D editor, and what came back.
+        self.notices = notice.Notices(ttk.Frame(self), paned)
         self.trips = geometry_trip.Trips(self, ttk.Frame(self))
 
         left = ttk.Frame(paned)
@@ -175,7 +192,8 @@ class MoleculesTab(ttk.Frame):
         self.tree.tag_configure("failed", background="#ffebee")   # pale red
         self.tree.tag_configure("ok", background="")
         self.tree.tag_configure("locked", background="#dcdcdc")   # grey = user-locked
-        self.tree.tag_configure("check", background="#ffe0b2")    # charge or SMILES needs a look
+        self.tree.tag_configure("check", background="#ffe0b2")    # SMILES needs a look
+        self.tree.tag_configure("nocharge", background="#fff04d")  # yellow, as the bar above
         scroll = ttk.Scrollbar(left, orient=tk.VERTICAL, command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         # Scrollbar before the tree: a wide table packed first would leave the bar
@@ -185,12 +203,15 @@ class MoleculesTab(ttk.Frame):
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         # Keyboard shortcuts active while the tree has focus (auto-focused on
         # mouse-enter via the <Enter> binding below):
-        #   Ctrl+V       — paste SMILES list from clipboard
+        #   Ctrl+C       — copy the selected rows
+        #   Ctrl+V       — paste copied rows, else a SMILES list or .xyz text
         #   Ctrl+A       — select all rows
         #   Delete       — remove selected (single or bulk)
         #   Ctrl+Enter   — generate XYZ for selected (single or bulk)
-        self.tree.bind("<Control-v>", lambda e: self.on_paste_smiles())
-        self.tree.bind("<Control-V>", lambda e: self.on_paste_smiles())
+        for key in ("<Control-c>", "<Control-C>"):
+            self.tree.bind(key, lambda e: (self.on_copy(), "break")[1])
+        for key in ("<Control-v>", "<Control-V>"):
+            self.tree.bind(key, lambda e: (self.on_paste(), "break")[1])
         self.tree.bind("<Control-a>", self._select_all)
         self.tree.bind("<Control-A>", self._select_all)
         self.tree.bind("<Delete>", lambda e: (self.on_remove(), "break")[1])
@@ -345,11 +366,14 @@ class MoleculesTab(ttk.Frame):
     _MOL_STATUS_RANK = {"ok": 0, "pending": 1, "failed": 2}
 
     def _on_header_click(self, col):
-        if self._sort_col == col:
-            self._sort_desc = not self._sort_desc
+        """Ascending, descending, and with the third click the table's own order
+        again (the one in which rows can be moved)."""
+        if self._sort_col != col:
+            self._sort_col, self._sort_desc = col, False
+        elif not self._sort_desc:
+            self._sort_desc = True
         else:
-            self._sort_col = col
-            self._sort_desc = False
+            self._sort_col, self._sort_desc = None, False
         for c, label in self._col_labels.items():
             arrow = (" ▼" if self._sort_desc else " ▲") if c == self._sort_col else ""
             self.tree.heading(c, text=label + arrow)
@@ -359,7 +383,7 @@ class MoleculesTab(ttk.Frame):
         mols = list(self.app.project.molecules)
         if not self._sort_col:
             return mols
-        cols = ("status", "name", "filename", "smiles", "charge", "mult")
+        cols = ("status", "name", "filename", "smiles", "charge", "mult", "lock")
         ci = cols.index(self._sort_col)
 
         def primary(mol):
@@ -374,6 +398,7 @@ class MoleculesTab(ttk.Frame):
 
     def refresh(self):
         sel = self._focus_filename
+        several = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
         for mol in self._sorted_molecules():
             if self.tree.exists(mol.filename):
@@ -383,6 +408,7 @@ class MoleculesTab(ttk.Frame):
                 values=self._row_values(mol),
                 tags=self._row_tags(mol),
             )
+        self._update_charge_bar()
         # Warm the depiction cache in the background so row clicks are instant.
         self._prerender_depictions()
         if sel and self.app.project.molecule_by_filename(sel):
@@ -398,7 +424,12 @@ class MoleculesTab(ttk.Frame):
             self._update_preview(mol)
         else:
             self._focus_filename = None
-            if self._draft is None:
+            several = [f for f in several if self.tree.exists(f)]
+            if len(several) > 1:
+                self.tree.selection_set(several)
+                self._draft = None
+                self._enter_multi_select_mode(len(several))
+            elif self._draft is None:
                 self._enter_drafting_mode()
             else:
                 # If the draft's auto-numeric filename now collides with a
@@ -504,6 +535,38 @@ class MoleculesTab(ttk.Frame):
         self._edit_frame.configure(text="Edit selected molecule"
                                    + (" (locked - Ctrl+L to unlock)" if locked else ""))
 
+    def select_rows(self, filenames):
+        # type: (List[str]) -> None
+        """Select these rows and bring the first one into view."""
+        rows = [f for f in filenames if self.tree.exists(f)]
+        if rows:
+            self.tree.selection_set(rows)
+            self.tree.see(rows[-1])
+            self.tree.see(rows[0])
+
+    def settle(self):
+        """Ctrl+Z is about to run: let the files catch up with the records."""
+        self.flush_comments()
+
+    def busy(self, mol):
+        # type: (Molecule) -> Optional[str]
+        """Why `mol` cannot be taken out of the list, or its file renamed, now."""
+        trip = self.trips.of(mol)
+        if trip is None:
+            return None
+        return "'{}' is open in {}, close it there first".format(mol.filename, trip.editor)
+
+    def after_undo(self, outcome):
+        """The table is drawn anew already. Bring the files and the lines of the
+        3D editor in line with the records, and show the rows."""
+        for mol in outcome.records:
+            if isinstance(mol, Molecule):
+                if mol.generated:
+                    self._sync_comments(mol)
+                self.trips.went_back(mol)
+        if outcome.step.tab == "molecules":
+            self.select_rows(outcome.rows)
+
     def _select_all(self, _event=None):
         all_items = self.tree.get_children("")
         if all_items:
@@ -526,6 +589,9 @@ class MoleculesTab(ttk.Frame):
         finally:
             self._suppress_field_writes = False
         self._auto_mult_row = mol.filename if mol.charge_unknown else None
+        if self._form_of is not mol:
+            self._form_of = mol
+            forget_edits(self._edit_frame)
         self._update_notes(mol)
 
     def _update_notes(self, mol):
@@ -567,11 +633,15 @@ class MoleculesTab(ttk.Frame):
         return mol.xyz_path if os.path.isabs(mol.xyz_path) else \
             os.path.join(self.app.project.root(), mol.xyz_path)
 
+    def _read_file_of(self, mol):
+        # type: (Molecule) -> tuple
+        """(atoms, comment line) of the molecule's file, or ([], "")."""
+        path = self._abs_xyz(mol)
+        return (coords_mod.read_complete_xyz(path) if path else None) or ([], "")
+
     def _atoms_of(self, mol):
         # type: (Molecule) -> list
-        path = self._abs_xyz(mol)
-        found = coords_mod.read_complete_xyz(path) if path else None
-        return found[0] if found else []
+        return self._read_file_of(mol)[0]
 
     # -------------------------------------------------- the .xyz comment line
 
@@ -585,12 +655,20 @@ class MoleculesTab(ttk.Frame):
             self.after_cancel(self._comment_after)
         self._comment_after = self.after(1000, self._write_comments)
 
+    def flush_comments(self):
+        """Write them now: somebody is about to read the files."""
+        if self._comment_after is not None:
+            self.after_cancel(self._comment_after)
+            self._write_comments()
+
     def _write_comments(self):
         self._comment_after = None
         todo, self._comment_behind = self._comment_behind, []
         for mol in todo:
             if any(m is mol for m in self.app.project.molecules):
                 self._write_comment(mol)
+                if mol.filename == self._focus_filename and self._draft is None:
+                    self._update_preview(mol)           # shows the line just written
 
     def _write_comment(self, mol, file_info=None):
         # type: (Molecule, Optional[dict]) -> None
@@ -611,12 +689,28 @@ class MoleculesTab(ttk.Frame):
 
     # ------------------------------------------------------------ the form
 
+    _FIELD_NAMES = {"name": "the name", "filename": "the file name", "smiles": "the SMILES",
+                    "gen_smiles": "the coord-gen SMILES", "charge": "the charge",
+                    "mult": "the multiplicity", "comment": "the comment"}
+
+    def _step(self, label, key=None, **more):
+        """Everything that happens inside is one Ctrl+Z (core/undo.py)."""
+        return self.app.history.step(label, "molecules", key=key, **more)
+
     def _on_field_change(self, field=None):
         if self._suppress_field_writes:
             return
         target = self._current_target()
         if target is None:
             return
+        with self._step("change of {} of '{}'".format(
+                self._FIELD_NAMES.get(field, "a field"), target.filename),
+                key=("molecule", id(target), field)):
+            self._take_field(field, target)
+        if field in ("charge", "mult"):
+            self.trips.charge_given(target)
+
+    def _take_field(self, field, target):
         # Apply form -> target
         target.name = self.name_var.get()
         new_fname = self.filename_var.get().strip()
@@ -652,10 +746,7 @@ class MoleculesTab(ttk.Frame):
             # Editing a real molecule — handle filename rename and refresh the row.
             if new_fname and new_fname != target.filename:
                 if self.app.project.molecule_by_filename(new_fname) is None:
-                    if self._autofill_row == target.filename:
-                        self._autofill_row = new_fname   # keep SMILES auto-fill alive
-                    target.filename = new_fname
-                    self._focus_filename = new_fname
+                    self._rename_file(target, new_fname)
             # SMILES change on a real molecule invalidates the existing geometry —
             # but NOT for imported (locked) coords: their geometry is the original
             # file, independent of any SMILES the user records for reference.
@@ -693,6 +784,23 @@ class MoleculesTab(ttk.Frame):
         # Live-update the 2D depiction when the SMILES changes.
         if field == "smiles":
             self._update_depiction(target.smiles or "")
+
+    def _rename_file(self, mol, new):
+        # type: (Molecule, str) -> None
+        """Give `mol` another file name. Its planned calculations follow; once one
+        of them is built, its files carry the name and it stays."""
+        mine = [c for c in self.app.project.planned_calcs
+                if c.molecule_filename == mol.filename]
+        if any(c.exported or c.job_id or c.rundir for c in mine):
+            self.app.set_status("'{}' keeps its file name: there are calculations built "
+                                "under it.".format(mol.filename))
+            return
+        if self._autofill_row == mol.filename:
+            self._autofill_row = new        # keep SMILES auto-fill alive
+        for c in mine:
+            c.molecule_filename = new
+        mol.filename = new
+        self._focus_filename = new
 
     def _fill_multiplicity(self, mol):
         # type: (Molecule) -> None
@@ -767,6 +875,7 @@ class MoleculesTab(ttk.Frame):
                 values=self._row_values(mol),
                 tags=self._row_tags(mol),
             )
+            self._update_charge_bar()
         else:
             self.refresh()
 
@@ -790,13 +899,72 @@ class MoleculesTab(ttk.Frame):
         # A locked row greys out (overriding the gen_status colour) so it's obvious.
         if getattr(mol, "locked", False):
             return ("locked",)
-        if mol.gen_status == "ok" and (mol.charge_unknown or mol.outdated_smiles):
+        if mol.charge_unknown:
+            return ("nocharge",)
+        if mol.gen_status == "ok" and mol.outdated_smiles:
             return ("check",)
         return (mol.gen_status,)
 
     def _update_row(self, mol):
         if self.tree.exists(mol.filename):
             self.tree.item(mol.filename, values=self._row_values(mol), tags=self._row_tags(mol))
+
+    # ---------------------------------------------- molecules without a charge
+
+    def _update_charge_bar(self):
+        """The yellow line above the table. It comes with the first molecule whose
+        charge is not known and goes with the last."""
+        unknown = [m for m in self.app.project.molecules if m.charge_unknown]
+        if not unknown:
+            self.notices.hide("charge")
+            return
+        locked = sum(1 for m in unknown if getattr(m, "locked", False))
+        one = len(unknown) == 1
+        text = "{} has no charge yet (yellow). Its calculations are not built until it has " \
+               "one.".format(_many(unknown)) if one else \
+               "{} have no charge yet (yellow). Their calculations are not built until they " \
+               "have one.".format(_many(unknown))
+        if locked:
+            text += " {} locked.".format("It is" if one else "{} of them {}".format(
+                locked, "is" if locked == 1 else "are"))
+        if self.notices.text("charge") != text:
+            self.notices.show("charge", text, [("Set charges...", self.on_set_charges)],
+                              kind="yellow", close=False)
+
+    def on_set_charges(self):
+        """The charge window for all molecules whose charge is not known."""
+        mols = [m for m in self.app.project.molecules
+                if m.charge_unknown and not getattr(m, "locked", False)]
+        if not mols:
+            self.app.set_status("The molecules without a charge are locked. Ctrl+L unlocks the "
+                                "selected rows.")
+            return
+        files = [self._read_file_of(m) for m in mols]
+        atoms = [a for a, _comment in files]
+        answers = charge_dialog.ask_charges(
+            self, [{"name": m.name or m.filename, "atoms": a,
+                    "note": species_mod.read_comment(comment).get("file_comment") or m.comment}
+                   for m, (a, comment) in zip(mols, files)],
+            "Set charges",
+            "Neither the files nor a SMILES say which charge these molecules have. The "
+            "multiplicity follows the number of electrons until you type one. A molecule left "
+            "empty stays yellow.", later="Cancel")
+        given = [(m, a, q, mult) for m, a, (q, mult) in zip(mols, atoms, answers)
+                 if q is not None and any(x is m for x in self.app.project.molecules)]
+        if given:
+            self._give_charges(given)
+            self.app.set_status("Set the charge of {}.".format(_many([g[0] for g in given])))
+
+    def _give_charges(self, given):
+        # type: (list) -> None
+        """`given`: (molecule, its atoms, charge, multiplicity)."""
+        with self._step("charge of {}".format(_many([g[0] for g in given]))):
+            for mol, atoms, charge, mult in given:
+                mol.charge, mol.multiplicity, mol.charge_unknown = charge, mult, False
+                geometry_edit.settle(mol, atoms)
+        for mol, _atoms, _charge, _mult in given:
+            self.geometry_changed(mol)
+            self.trips.charge_given(mol)
 
     def _toggle_lock_selected(self, _event=None):
         """Ctrl+L: lock the selected molecules, or unlock them if they're all locked."""
@@ -805,9 +973,11 @@ class MoleculesTab(ttk.Frame):
         if not mols:
             return "break"
         target = not all(getattr(m, "locked", False) for m in mols)
-        for m in mols:
-            m.locked = target
-            self._update_row(m)
+        with self._step("{} of {}".format("lock" if target else "unlock", _many(mols))):
+            for m in mols:
+                m.locked = target
+                self._update_row(m)
+        self._update_charge_bar()
         self.app.mark_dirty()
         self._refresh_lock_form_state()
         self.app.set_status("{} {} molecule(s).".format(
@@ -826,20 +996,24 @@ class MoleculesTab(ttk.Frame):
             return None
         self._lock_paint = not getattr(mol, "locked", False)
         self._lock_painting = True
-        mol.locked = self._lock_paint
-        self._update_row(mol)
-        self.app.mark_dirty()
+        self._lock_strokes += 1
+        self._paint_lock(mol)
         self._refresh_lock_form_state()
         return "break"
+
+    def _paint_lock(self, mol):
+        with self._step("change of locks", key=("lock", self._lock_strokes), within=None):
+            mol.locked = self._lock_paint
+        self._update_row(mol)
+        self._update_charge_bar()
+        self.app.mark_dirty()
 
     def _lock_motion(self, event):
         if not self._lock_painting:
             return None
         mol = self.app.project.molecule_by_filename(self.tree.identify_row(event.y))
         if mol is not None and getattr(mol, "locked", False) != self._lock_paint:
-            mol.locked = self._lock_paint
-            self._update_row(mol)
-            self.app.mark_dirty()
+            self._paint_lock(mol)
         return "break"
 
     def _lock_release(self, _event):
@@ -857,7 +1031,7 @@ class MoleculesTab(ttk.Frame):
         self._drag_moved = False
         self._drag_y0 = event.y
         # Reordering only makes sense in insertion order — a column sort imposes its
-        # own order, so don't reorder then (the tooltip tells the user to clear it).
+        # own order, so don't reorder then (the release says how to clear it).
         if self._sort_col is not None:
             return None
         if self.tree.identify_region(event.x, event.y) != "cell":
@@ -955,7 +1129,8 @@ class MoleculesTab(ttk.Frame):
         A keyboard alternative to drag that's fully reliable over remote/ThinLinc, where
         drag events can be finicky."""
         if self._sort_col is not None:
-            self.app.set_status("Clear the column sort before reordering molecules.")
+            self.app.set_status("The table is sorted. Click the sorted heading until its arrow "
+                                "is gone, then the rows can be moved.")
             return "break"
         order = [i for i in self.tree.get_children("") if not i.startswith("__")]
         cur = self._focus_filename if self._focus_filename in order else None
@@ -980,8 +1155,9 @@ class MoleculesTab(ttk.Frame):
         for m in self.app.project.molecules:      # keep any stragglers (defensive)
             if m not in new_list:
                 new_list.append(m)
-        self.app.project.molecules = new_list
-        remap = self._renumber_molecules()
+        with self._step("new order of the molecules"):
+            self.app.project.molecules = new_list
+            remap = self._renumber_molecules()
         self.app.mark_dirty()
         if keep_focus is not None:
             self._focus_filename = remap.get(keep_focus, keep_focus)
@@ -1033,6 +1209,7 @@ class MoleculesTab(ttk.Frame):
                     tmp_abs = old_abs + tag
                     try:
                         os.replace(old_abs, tmp_abs)
+                        self.app.history.move(old_abs, final_abs)
                     except OSError:
                         tmp_abs = None
             plan.append((m, new, tmp_abs, final_abs, final_rel))
@@ -1083,7 +1260,8 @@ class MoleculesTab(ttk.Frame):
             # field is select-all'd, so the first keystroke replaces it.
             mol = Molecule(name=fname, filename=fname)
         mol.filename = self._unique_filename(fname)
-        self.app.project.molecules.append(mol)
+        with self._step("new molecule '{}'".format(mol.filename)):
+            self.app.project.molecules.append(mol)
         self.app.mark_dirty()
         self._draft = None
         self._focus_filename = mol.filename
@@ -1104,17 +1282,6 @@ class MoleculesTab(ttk.Frame):
             self._name_entry.icursor(tk.END)
         except (tk.TclError, AttributeError):
             pass
-
-    def _unique_filename(self, base):
-        # type: (str) -> str
-        if not self.app.project.molecule_by_filename(base):
-            return base
-        i = 2
-        while True:
-            candidate = "{}_{:03d}".format(base, i)
-            if not self.app.project.molecule_by_filename(candidate):
-                return candidate
-            i += 1
 
     def _next_numeric_filename(self, width=3):
         # type: (int) -> str
@@ -1157,18 +1324,25 @@ class MoleculesTab(ttk.Frame):
             mol = self.app.project.molecule_by_filename(selected[0])
             prompt = "Remove '{}'?".format(mol.name if mol else selected[0])
         else:
-            prompt = "Remove {} selected molecules?\n\nAny planned calculations referencing them will also be removed.".format(n)
+            prompt = "Remove {} selected molecules?".format(n)
+        sel_set = set(selected)
+        calcs = [c for c in self.app.project.planned_calcs if c.molecule_filename in sel_set]
+        if calcs:
+            prompt += "\n\n{} with {} will be removed too.".format(
+                "1 calculation" if len(calcs) == 1 else "{} calculations".format(len(calcs)),
+                "it" if n == 1 else "them")
         if not messagebox.askyesno("Remove molecules", prompt):
             return
-        sel_set = set(selected)
-        self.app.project.molecules = [m for m in self.app.project.molecules if m.filename not in sel_set]
-        self.app.project.planned_calcs = [
-            c for c in self.app.project.planned_calcs if c.molecule_filename not in sel_set
-        ]
+        with self._step("removal of {}".format(_many(selected))):
+            self.app.project.molecules = [
+                m for m in self.app.project.molecules if m.filename not in sel_set]
+            self.app.project.planned_calcs = [
+                c for c in self.app.project.planned_calcs if c.molecule_filename not in sel_set]
         self._focus_filename = None
         self.app.mark_dirty()
         self.app.refresh_all_tabs()
-        self.app.set_status("Removed {} molecule(s).".format(n))
+        self.app.set_status("Removed {}. Ctrl+Z brings {} back.".format(
+            _many(selected), "it" if n == 1 else "them"))
 
     def on_generate(self):
         selected = list(self.tree.selection())
@@ -1183,10 +1357,7 @@ class MoleculesTab(ttk.Frame):
                                     "from (imported structures are locked to their original "
                                     "coordinates).")
                 return
-            failures = []
-            for mol in mols:
-                if not self._generate_one(mol, interactive=False):
-                    failures.append(mol.name)
+            failures = self._generate_several(mols)
             self.refresh()
             if failures:
                 messagebox.showwarning("Some generations failed", "Failed for:\n" + "\n".join(failures))
@@ -1220,11 +1391,7 @@ class MoleculesTab(ttk.Frame):
             messagebox.showinfo("Nothing to do",
                                 "No molecules with status 'pending' have a SMILES to generate from.")
             return
-        failures = []
-        for mol in pending:
-            ok = self._generate_one(mol, interactive=False)
-            if not ok:
-                failures.append(mol.name)
+        failures = self._generate_several(pending)
         self.refresh()
         if failures:
             messagebox.showwarning(
@@ -1233,6 +1400,12 @@ class MoleculesTab(ttk.Frame):
             )
         else:
             self.app.set_status("Generated XYZ for {} molecules.".format(len(pending)))
+
+    def _generate_several(self, mols):
+        # type: (List[Molecule]) -> List[str]
+        """Coordinates for all of `mols`, as one step. Returns the names that failed."""
+        with self._step("coordinates of {}".format(_many(mols))):
+            return [m.name for m in mols if not self._generate_one(m, interactive=False)]
 
     def _generate_one(self, mol, interactive):
         # type: (Molecule, bool) -> bool
@@ -1250,16 +1423,30 @@ class MoleculesTab(ttk.Frame):
                     "SMILES.\n\nTo start from the SMILES instead, add it as a new molecule."
                     .format(mol.name or mol.filename, origin))
             return False
+        with self._step("coordinates of '{}'".format(mol.filename)):
+            problem = self._make_coordinates(mol)
+        self.app.mark_dirty()
+        if problem is not None:
+            if interactive:
+                messagebox.showerror(*problem)
+            return False
+        if interactive:
+            self.refresh()
+            note = " [via gen_smiles swap]" if mol.gen_smiles else ""
+            self.app.set_status("Generated {} ({}){}.".format(mol.xyz_path, mol.method, note))
+        return True
+
+    def _make_coordinates(self, mol):
+        # type: (Molecule) -> Optional[tuple]
+        """Write the .xyz of `mol` from its SMILES. None, or (title, text) of what
+        went wrong."""
         # Use the alternate gen_smiles if set (metal-swap hack), else the real SMILES.
         gen_was_used = bool((mol.gen_smiles or "").strip())
         smiles_for_gen = (mol.gen_smiles or "").strip() or mol.smiles
         if not smiles_for_gen:
             mol.gen_status = "failed"
             mol.gen_error = "No SMILES to generate from."
-            self.app.mark_dirty()
-            if interactive:
-                messagebox.showerror("No SMILES", mol.gen_error)
-            return False
+            return "No SMILES", mol.gen_error
         # When the user supplied a gen_smiles, they're doing a deliberate
         # workaround (typically a metal-swap). OpenBabel's UFF embed butchers
         # ringed systems — falling back to it would silently produce a worse
@@ -1274,36 +1461,25 @@ class MoleculesTab(ttk.Frame):
             mol.generated = False
             mol.gen_status = "failed"
             mol.gen_error = str(e)
-            self.app.mark_dirty()
-            if interactive:
-                messagebox.showerror("Generation failed", str(e))
-            return False
+            return "Generation failed", str(e)
         except ImportError as e:
             mol.generated = False
             mol.gen_status = "failed"
             mol.gen_error = "Missing dependency: " + str(e)
-            self.app.mark_dirty()
-            if interactive:
-                messagebox.showerror(
-                    "Missing dependency",
-                    "Install rdkit and/or openbabel:\n  pip install --user rdkit openbabel-wheel\n\n{}".format(e),
-                )
-            return False
+            return ("Missing dependency",
+                    "Install rdkit and/or openbabel:\n  pip install --user rdkit "
+                    "openbabel-wheel\n\n{}".format(e))
         mol.method = method
         metadata = mol.xyz_metadata()
         if mol.gen_smiles:
             metadata["gen_note"] = "Coords generated from gen_smiles (e.g. metal-swap hack); atoms may need manual edit before ORCA."
+        self.app.history.file(out_path)
         coords_mod.write_xyz(out_path, atoms, metadata)
         mol.generated = True
         mol.gen_status = "ok"
         mol.gen_error = None
         mol.xyz_path = os.path.relpath(out_path, self.app.project.root()).replace("\\", "/")
-        self.app.mark_dirty()
-        if interactive:
-            self.refresh()
-            note = " [via gen_smiles swap]" if mol.gen_smiles else ""
-            self.app.set_status("Generated {} ({}){}.".format(mol.xyz_path, method, note))
-        return True
+        return None
 
     def on_import_files(self):
         """Import one or many structure files (multi-select). Any format OpenBabel/
@@ -1343,29 +1519,23 @@ class MoleculesTab(ttk.Frame):
     def _import_paths(self, paths):
         """Shared batch importer: read each file (converting non-xyz formats), let
         the user pick one / several / all structures from a multi-record file
-        (once, or remembered for the rest of the batch), ask for the charges that no
-        file gives, write XYZ_INI/<name>.xyz per chosen structure, and add a Molecule.
-        One refresh + status at the end."""
-        root = self.app.project.root()
-        imported = 0
+        (once, or remembered for the rest of the batch), write XYZ_INI/<name>.xyz per
+        chosen structure, and add a Molecule. One refresh + status at the end, and
+        one undo step."""
+        self.notices.hide("import")
         errors = []
+        listed = []               # (SMILES, name) from SMILES-list files
         found = []                # type: List[_Found]
         remembered_spec = None    # raw index spec ("all", "0,2", "-1", ...) reused for the batch
-        first_fname = None
         for path in paths:
             base_name = os.path.basename(path)
             # SMILES-list files (.smi/.smiles/.csv) hold SMILES, not coordinates:
             # add them as pending molecules to GENERATE, not locked structures.
             if coords_mod.is_smiles_list_file(path):
                 try:
-                    pairs = coords_mod.read_smiles_file(path)
+                    listed.extend(coords_mod.read_smiles_file(path))
                 except Exception as e:
                     errors.append("{}: {}".format(base_name, e))
-                    continue
-                new = self._add_smiles_entries(pairs)
-                imported += len(new)
-                if first_fname is None and new:
-                    first_fname = new[0]
                 continue
             try:
                 structs = coords_mod.read_structures(path)
@@ -1408,48 +1578,60 @@ class MoleculesTab(ttk.Frame):
                     stem=imported_stem(base, idx, multi),
                     origin=imported_comment(base_name, idx, multi), source=path,
                     label=base_name + (" #{}".format(idx) if multi else "")))
-        n_added, names, charges = self._add_structures(found, errors)
-        imported += n_added
-        if first_fname is None and names:
-            first_fname = names[0]
-        if imported:
+        species = self._charges_of(found)
+        with self._step("import") as step:
+            names = self._add_smiles_entries(listed)
+            more, charges = self._add_structures(found, species, errors)
+            names += more
+            step.label = "import of {}".format(_many(names))
+        if names:
             self.app.mark_dirty()
             self.refresh()
-            if first_fname:
-                try:
-                    self.tree.selection_set(first_fname)
-                except tk.TclError:
-                    pass
-        msg = "Imported {} molecule(s).".format(imported) + charges
-        if errors:
-            msg += " {} failed.".format(len(errors))
-        self.app.set_status(msg)
-        if errors:
-            shown = "\n".join(errors[:20]) + ("\n..." if len(errors) > 20 else "")
-            messagebox.showwarning(
-                "Import finished with errors",
-                "Imported {} file(s). These could not be imported:\n\n{}".format(imported, shown))
+            self.select_rows(names[:1])
+        self.app.set_status("Imported {}.{}{}".format(
+            _many(names), charges, " {} failed.".format(len(errors)) if errors else ""))
+        self._report_errors("import", errors, "could not be imported")
 
-    def _add_structures(self, found, errors):
-        # type: (List[_Found], list) -> tuple
-        """Add structures read from files or the clipboard as molecules, with the
-        charge from where it is given and a question where it is not. Returns
-        (how many, their file names, what to say about the charges)."""
+    def _report_errors(self, key, errors, what):
+        # type: (str, List[str], str) -> None
+        """Say in a line above the table what went wrong, with the full list behind
+        a button."""
+        if not errors:
+            self.notices.hide(key)
+            return
+        if len(errors) == 1:
+            self.notices.show(key, "1 structure {}. {}".format(what, errors[0]))
+            return
+        self.notices.show(key, "{} structures {}.".format(len(errors), what), [
+            ("Show...", lambda: TextReportWindow(
+                self, "What {}".format(what), "\n".join(errors),
+                save_dir=self.app.project.root(), save_name="not_imported.txt"))])
+
+    def _charges_of(self, found):
+        # type: (List[_Found]) -> list
+        """(charge or None, multiplicity, source) of each structure. One that says
+        nothing about its charge is asked about; several are not, so that a batch
+        is not held up: they come in as they are, in yellow, with a line above
+        the table that opens the charge window for all of them."""
         species = [species_mod.charge_and_multiplicity(f.atoms, f.info) for f in found]
-        asked = [i for i, (q, _m, _src) in enumerate(species) if q is None]
-        if asked:
-            one = len(asked) == 1
-            answers = charge_dialog.ask_charges(
+        silent = [i for i, (q, _m, _src) in enumerate(species) if q is None]
+        if len(silent) == 1:
+            i = silent[0]
+            (q, m), = charge_dialog.ask_charges(
                 self, [{"name": found[i].label, "atoms": found[i].atoms,
-                        "note": found[i].comment} for i in asked],
+                        "note": found[i].comment}],
                 "Charge not given",
-                "{} not say which charge {} and there is no SMILES to read it from. Please "
-                "enter it here. A structure left empty is marked with ? in the list and is "
-                "not built until it has a charge.".format(
-                    "This file does" if one else "These files do",
-                    "the structure has," if one else "the structures have,"))
-            for i, (q, m) in zip(asked, answers):
-                species[i] = (q, m if q is not None else species[i][1], "user")
+                "This file does not say which charge the structure has, and there is no SMILES "
+                "to read it from. Please enter it here. If you leave it empty, the molecule is "
+                "marked in yellow and not built until it has a charge.")
+            species[i] = (q, m if q is not None else species[i][1], "user")
+        return species
+
+    def _add_structures(self, found, species, errors):
+        # type: (List[_Found], list, list) -> tuple
+        """Add structures read from files or the clipboard as molecules, with the
+        charges from _charges_of. Returns (file names, what to say about the
+        charges)."""
         root = self.app.project.root()
         names, unknown, read = [], 0, 0
         for f, (charge, mult, _src) in zip(found, species):
@@ -1489,7 +1671,8 @@ class MoleculesTab(ttk.Frame):
                 meta.pop("multiplicity", None)
                 meta.update(mol.xyz_metadata())
                 try:
-                    coords_mod.write_xyz(target, f.atoms, meta)
+                    self.app.history.file(target)
+                    self.app.history.wrote(target, coords_mod.write_xyz(target, f.atoms, meta))
                 except Exception as e:
                     errors.append("{}: write failed: {}".format(f.label, e))
                     continue
@@ -1501,8 +1684,8 @@ class MoleculesTab(ttk.Frame):
         if read:
             say += " Charge of {} read from the text of the comment line.".format(read)
         if unknown:
-            say += " {} without a charge (marked with ?).".format(unknown)
-        return len(names), names, say
+            say += " {} without a charge (yellow).".format(unknown)
+        return names, say
 
     def _unique_filename(self, base):
         """A molecule filename not already used in the project (base, base_2, ...)."""
@@ -1707,8 +1890,8 @@ class MoleculesTab(ttk.Frame):
                 self.app.set_status("'{}' is locked, so it was opened to view only. Ctrl+L "
                                     "unlocks it.".format(mol.filename))
             else:
-                messagebox.showinfo("Locked", "'{}' is locked. Unlock it with Ctrl+L to give "
-                                              "it a geometry.".format(mol.filename))
+                self.app.set_status("'{}' is locked. Unlock it with Ctrl+L to give it a "
+                                    "geometry.".format(mol.filename))
             return
         if self.trips.running(mol):
             self.trips.flash(mol)
@@ -1722,50 +1905,44 @@ class MoleculesTab(ttk.Frame):
                 self.app.set_status("Opened to view only: no 3D editor is set under "
                                     "Settings > External programs.")
             else:
-                messagebox.showinfo(
-                    "No coordinates",
-                    "'{}' has no coordinates yet.\n\nGenerate them from a SMILES (Ctrl+Enter), "
-                    "or set MoloM or Avogadro as 3D editor under Settings > External programs "
-                    "to draw the molecule there.".format(mol.filename))
+                self.app.set_status(
+                    "'{}' has no coordinates yet. Ctrl+Enter makes them from a SMILES. To draw "
+                    "it, set MoloM or Avogadro as 3D editor under Settings > External programs."
+                    .format(mol.filename))
             return
-        path = self._abs_xyz(mol) if has_xyz else self._file_to_draw_in(mol, program)
-        if path is None:
-            return
-        if not os.path.isfile(path):
-            messagebox.showerror("File missing", "File not found:\n{}".format(path))
-            return
+        self.notices.hide("open")
+        why = ""
         try:
-            self.trips.begin(mol, path, program)
+            if has_xyz:
+                path = self._abs_xyz(mol)
+            else:
+                path, why = self._file_to_draw_in(mol)
+            if not os.path.isfile(path):
+                raise OSError("The file {} is not there any more.".format(path))
+            self.trips.begin(mol, path, program, why)
         except Exception as e:
-            messagebox.showerror("Launch failed",
-                                 "Could not start the 3D editor:\n{}\n\n{}".format(program, e))
+            self.notices.show("open", "'{}' could not be opened in {}. {}".format(
+                mol.filename, roundtrip_mod.friendly_name(program), e))
 
-    def _file_to_draw_in(self, mol, program):
-        # type: (Molecule, str) -> Optional[str]
-        """The .xyz for a molecule without coordinates: made from its SMILES if
-        it has one, else an empty one. None if the user says no."""
+    def _file_to_draw_in(self, mol):
+        # type: (Molecule) -> tuple
+        """(path, why it is empty) of an .xyz for a molecule without coordinates:
+        made from its SMILES if it has one and that works, else an empty one."""
+        why = ""
         if (mol.gen_smiles or mol.smiles or "").strip():
             if self._generate_one(mol, interactive=False):
                 self.refresh()
-                return self._abs_xyz(mol)
+                return self._abs_xyz(mol), ""
             self._refresh_row(mol)
-            if not messagebox.askyesno(
-                    "No coordinates",
-                    "No coordinates could be made from the SMILES of '{}':\n{}\n\nOpen {} with "
-                    "an empty file and draw the molecule there?".format(
-                        mol.filename, mol.gen_error or "", roundtrip_mod.friendly_name(program))):
-                return None
+            why = "No coordinates could be made from its SMILES: {}".format(
+                " ".join((mol.gen_error or "").split()))
         folder = os.path.join(self.app.project.root(), "XYZ_INI")
         path, i = os.path.join(folder, mol.filename + ".xyz"), 2
         while os.path.exists(path):
             # Left behind by a molecule that was removed: not ours to empty.
             path, i = os.path.join(folder, "{}_{}.xyz".format(mol.filename, i)), i + 1
-        try:
-            roundtrip_mod.write_empty_xyz(path)
-        except OSError as e:
-            messagebox.showerror("Cannot write", "Could not write {}:\n{}".format(path, e))
-            return None
-        return path
+        roundtrip_mod.write_empty_xyz(path)
+        return path, why
 
     def geometry_changed(self, mol, file_info=None):
         # type: (Molecule, Optional[dict]) -> None
@@ -1792,9 +1969,7 @@ class MoleculesTab(ttk.Frame):
             "of electrons until you type one.", later="Cancel")
         if charge is None:
             return False
-        mol.charge, mol.multiplicity, mol.charge_unknown = charge, mult, False
-        geometry_edit.settle(mol, atoms)
-        self.geometry_changed(mol)
+        self._give_charges([(mol, atoms, charge, mult)])
         return True
 
     def _on_row_right_click(self, event):
@@ -1827,6 +2002,10 @@ class MoleculesTab(ttk.Frame):
         menu.add_command(label="Edit 2D structure (round-trip)...",
                          state=tk.NORMAL if mol is not None else tk.DISABLED,
                          command=self.on_edit_smiles_external)
+        menu.add_separator()
+        menu.add_command(label="Copy", accelerator="Ctrl+C", command=self.on_copy,
+                         state=tk.NORMAL if mol is not None else tk.DISABLED)
+        menu.add_command(label="Paste", accelerator="Ctrl+V", command=self.on_paste)
         return menu
 
     def _view_geometry(self, mol):
@@ -1942,14 +2121,15 @@ class MoleculesTab(ttk.Frame):
         target = self._current_target()
         before = coords_mod.smiles_charge_and_mult(old) if old else (None, None)
         follows = target is not None and (target.charge, target.multiplicity) == before
-        self.smiles_var.set(new_smiles)
         note = ""
         after = coords_mod.smiles_charge_and_mult(new_smiles)
-        if follows and after[0] is not None and after != before:
-            # Charge and multiplicity were those of the old SMILES, not typed in.
-            self.charge_var.set(str(after[0]))
-            self.mult_var.set(str(after[1]))
-            note = " Charge {}, multiplicity {}.".format(*after)
+        with self._step("new structure of '{}'".format(target.filename if target else "")):
+            self.smiles_var.set(new_smiles)
+            if follows and after[0] is not None and after != before:
+                # Charge and multiplicity were those of the old SMILES, not typed in.
+                self.charge_var.set(str(after[0]))
+                self.mult_var.set(str(after[1]))
+                note = " Charge {}, multiplicity {}.".format(*after)
         self.app.set_status("Imported edited SMILES: {}.{}".format(new_smiles, note))
         return True
 
@@ -1971,20 +2151,99 @@ class MoleculesTab(ttk.Frame):
             charge=charge if charge is not None else (res.charge or 0),
             multiplicity=mult if mult is not None else 1,
             comment=res.provenance())
-        self.app.project.molecules.append(mol)
+        with self._step("new molecule '{}'".format(fname)):
+            self.app.project.molecules.append(mol)
         self.app.mark_dirty()
         self.refresh()
         self.app.set_status("Added {} (resolved from '{}').".format(fname, res.query))
 
-    def on_paste_smiles(self):
-        """Add molecules from the clipboard. If it holds an XYZ file string (a bare
-        atom-count line then coordinates), add it directly as an imported, coords-
-        locked structure — SMILES autodetection would otherwise mistake the atom
-        lines for one-atom SMILES. Otherwise open the paste-SMILES dialog."""
+    # ---------------------------------------------------------- copy and paste
+
+    def on_copy(self):
+        """Ctrl+C: the selected molecules, with their coordinates, as text on the
+        clipboard (core/rowcopy.py)."""
+        chosen = set(self.tree.selection())
+        mols = [m for m in self._sorted_molecules() if m.filename in chosen]
+        if not mols:
+            self.app.set_status("Select the molecules to copy first.")
+            return
+        self.flush_comments()
+        items = []
+        for m in mols:
+            path, xyz = self._abs_xyz(m), None
+            if m.generated and path and coords_mod.read_complete_xyz(path):
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    xyz = fh.read()
+            items.append(rowcopy.molecule_item(m, xyz))
+        self.clipboard_clear()
+        self.clipboard_append(rowcopy.to_text("molecules", items))
+        self.app.set_status("Copied {}. Ctrl+V pastes {} here or in another {} window.".format(
+            _many(mols), "it" if len(mols) == 1 else "them", APP_NAME))
+
+    def on_paste(self):
+        """Ctrl+V: copied rows first (their text says what it is), then .xyz text,
+        else the window for a SMILES list."""
         try:
             clip = self.clipboard_get()
         except tk.TclError:
             clip = ""
+        try:
+            rows, elsewhere = rowcopy.split(rowcopy.from_text(clip), "molecules")
+        except ValueError as e:
+            self.app.set_status(str(e))
+            return
+        if elsewhere:
+            self.app.set_status(elsewhere)
+        elif rows:
+            self._paste_rows(rows)
+        else:
+            self._paste_text(clip)
+
+    def _paste_rows(self, items):
+        # type: (List[dict]) -> None
+        """Copied molecules as new rows at the end, each with a file of its own.
+        Not copied: the lock, and the calculations that belong to the originals."""
+        project = self.app.project
+        root = project.root()
+        new, errors, unfinished = [], [], 0
+        with self._step("pasting of {} molecules".format(len(items))) as step:
+            for item in items:
+                fname = rowcopy.copy_filename(str(item.get("filename") or ""),
+                                              {m.filename for m in project.molecules})
+                try:
+                    mol = rowcopy.molecule_from(item, fname, {m.name for m in project.molecules})
+                    if item.get("xyz"):
+                        target = os.path.join(root, "XYZ_INI", fname + ".xyz")
+                        self.app.history.file(target)
+                        os.makedirs(os.path.dirname(target), exist_ok=True)
+                        with open(target, "w", encoding="utf-8", newline="\n") as fh:
+                            fh.write(item["xyz"])
+                        mol.xyz_path = os.path.relpath(target, root).replace("\\", "/")
+                        self._write_comment(mol)
+                except (OSError, TypeError, ValueError) as e:
+                    errors.append("{}: {}".format(item.get("filename"), e))
+                    continue
+                unfinished += not mol.generated
+                project.molecules.append(mol)
+                new.append(fname)
+            step.label = "pasting of {}".format(_many(new))
+        if new:
+            self.app.mark_dirty()
+            self.refresh()
+            self.select_rows(new)
+        say = "Pasted {}{}, without calculations.".format(
+            "1 molecule as " if len(new) == 1 else "", _many(new))
+        if unfinished:
+            say += " {} without coordinates.".format(unfinished)
+        self.app.set_status(say)
+        self._report_errors("paste", errors, "could not be pasted")
+
+    def _paste_text(self, clip):
+        # type: (str) -> None
+        """Text that somebody else put on the clipboard. If it is an XYZ file string
+        (a bare atom-count line then coordinates), add it directly as an imported,
+        coords-locked structure; SMILES autodetection would otherwise mistake the
+        atom lines for one-atom SMILES. Otherwise open the paste-SMILES dialog."""
         usable = [(atoms, meta, comment) for (atoms, meta), comment in zip(
             coords_mod.parse_xyz_frames_text(clip), coords_mod.xyz_comments(clip)) if atoms]
         if usable:
@@ -2005,17 +2264,15 @@ class MoleculesTab(ttk.Frame):
                 found.append(_Found(atoms, meta, comment, stem=None,
                                     origin="pasted from clipboard" + tail,
                                     label="from the clipboard" + tail))
-        _n, added, charges = self._add_structures(found, errors)
-        if errors:
-            messagebox.showerror("Paste XYZ", "\n".join(errors))
+        species = self._charges_of(found)
+        with self._step("pasting") as step:
+            added, charges = self._add_structures(found, species, errors)
+            step.label = "pasting of {}".format(_many(added))
+        self._report_errors("paste", errors, "could not be pasted")
         if added:
             self.app.mark_dirty()
             self.refresh()
-            try:
-                self.tree.selection_set(added[0])
-                self.tree.see(added[0])
-            except tk.TclError:
-                pass
+            self.select_rows(added[:1])
             self.app.set_status(
                 "Added {} structure(s) from clipboard XYZ ({} atoms).{}".format(
                     len(added), len(frames[0][0]), charges))
@@ -2052,7 +2309,9 @@ class MoleculesTab(ttk.Frame):
     def _add_pasted_molecules(self, entries):
         # type: (list) -> None
         """Add a list of (smiles, name_or_None) pairs as new molecules."""
-        added = self._add_smiles_entries(entries)
+        with self._step("pasting") as step:
+            added = self._add_smiles_entries(entries)
+            step.label = "pasting of {}".format(_many(added))
         if added:
             self.app.mark_dirty()
             self.refresh()

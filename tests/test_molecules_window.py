@@ -320,7 +320,7 @@ def test_without_an_editor_the_double_click_shows_the_molecule(gui, monkeypatch)
     gui.windows(OpenXyzDialog)[0].destroy()
     gui.project.molecules.append(Molecule(name="new", filename="001"))
     double_click(gui, "001", monkeypatch)
-    assert "has no coordinates yet" in gui.boxes.text()
+    assert "has no coordinates yet" in gui.app.status_var.get() and not gui.boxes.text()
 
 
 def test_the_lock_column_does_not_open_anything(gui, editor, monkeypatch):
@@ -351,7 +351,18 @@ def xyz_file(gui, name, atoms, comment=""):
     return path
 
 
-def test_import_asks_only_for_charges_no_file_gives(gui):
+def texts_in(widget):
+    out = []
+    for w in widget.winfo_children():
+        if w.winfo_class() == "TLabel":
+            out.append(str(w.cget("text")))
+        out += texts_in(w)
+    return out
+
+
+def test_several_files_without_a_charge_open_no_window(gui):
+    """Christian, 2026-12-16: no window for a batch. A bar, yellow rows, and the
+    charge window only when its button is pressed."""
     from orca_workbench.ui.charge_dialog import ChargeDialog
     acetate = made("CC(=O)[O-]")
     paths = [xyz_file(gui, "json.xyz", acetate, '{"charge": -1, "comment": "c"}'),
@@ -360,30 +371,116 @@ def test_import_asks_only_for_charges_no_file_gives(gui):
              xyz_file(gui, "plain.xyz", acetate, "from a paper"),
              xyz_file(gui, "later.xyz", WATER)]
     seen = []
+    tab = gui.molecules
 
     def answer():
         d, = gui.windows(ChargeDialog)
         seen.append(len(d.rows))
         assert d.rows[0].charge.get() == ""                # nothing is suggested as 0
+        assert texts_in(d).count("from a paper") == 1      # what the file itself said
         d.rows[0].charge.set("-1")
         assert d.rows[0].mult.get() == "1"
         d.ok()
+    tab._import_paths(paths)
+    assert not gui.windows(ChargeDialog) and not gui.boxes.seen
+    assert len(gui.project.molecules) == 5
+    assert "2 without a charge" in gui.app.status_var.get()
+    assert "Charge of 1 read from the text" in gui.app.status_var.get()
+    assert tab.notices.text("charge").startswith("2 molecules have no charge")
+    assert [f for f in tab.tree.get_children() if "nocharge" in tab.tree.item(f, "tags")] \
+        == ["plain", "later"]
     gui.root.after(100, answer)
-    gui.molecules._import_paths(paths)
+    tab.on_set_charges()
     assert seen == [2]
+    assert tab.notices.text("charge").startswith("'later' has no charge")
     by = {m.filename: m for m in gui.project.molecules}
     assert [by[n].charge for n in ("json", "text", "smiles", "plain")] == [-1] * 4
     assert [by[n].multiplicity for n in ("json", "text", "smiles", "plain")] == [1] * 4
     assert not by["plain"].charge_unknown and by["later"].charge_unknown
     assert row(gui, "later")["charge"] == "?" and row(gui, "plain")["charge"] == -1
-    assert "1 without a charge" in gui.app.status_var.get()
-    assert "Charge of 1 read from the text" in gui.app.status_var.get()
+    assert "nocharge" not in tab.tree.item("plain", "tags")
     # The answer is in the copy of the file, so the next import does not ask.
     said = json.loads(coords_mod.read_xyz_comments(
         os.path.join(gui.folder, "XYZ_INI", "plain.xyz"))[0])
     assert said["charge"] == -1 and said["file_comment"] == "from a paper"
     assert "charge" not in json.loads(coords_mod.read_xyz_comments(
         os.path.join(gui.folder, "XYZ_INI", "later.xyz"))[0])
+
+
+def test_one_file_without_a_charge_is_asked_for_at_once(gui):
+    from orca_workbench.ui.charge_dialog import ChargeDialog
+    paths = [xyz_file(gui, "said.xyz", WATER, "charge 0"), xyz_file(gui, "plain.xyz", WATER)]
+
+    def answer():
+        d, = gui.windows(ChargeDialog)
+        assert len(d.rows) == 1
+        d.rows[0].charge.set("1")
+        d.ok()
+    gui.root.after(100, answer)
+    gui.molecules._import_paths(paths)
+    assert [(m.charge, m.multiplicity) for m in gui.project.molecules] == [(0, 1), (1, 2)]
+    assert not gui.molecules.notices.text("charge")
+
+
+def test_the_bar_goes_away_by_itself(gui):
+    """Once the charges are typed in the fields, and with Ctrl+Z it comes back."""
+    tab = gui.molecules
+    for name in ("000", "001"):
+        add_molecule(gui, name, charge_unknown=True)
+    tab.refresh()
+    assert "2 molecules" in tab.notices.text("charge")
+    for name in ("000", "001"):
+        tab.tree.selection_set(name)
+        gui.update()
+        tab.charge_var.set("0")
+    assert not tab.notices.text("charge")
+    assert not [f for f in tab.tree.get_children() if "nocharge" in tab.tree.item(f, "tags")]
+    gui.app.on_undo()
+    assert "'001' has no charge" in tab.notices.text("charge")
+    assert gui.project.molecules[1].charge_unknown and tab.charge_var.get() == ""
+
+
+def test_locked_rows_stay_grey(gui):
+    tab = gui.molecules
+    mol = add_molecule(gui, charge_unknown=True)
+    mol.locked = True
+    tab.refresh()
+    assert tab.tree.item("000", "tags")[0] == "locked"
+
+
+def test_hundreds_of_molecules_in_the_charge_window(gui):
+    from orca_workbench.ui import charge_dialog
+    n = charge_dialog.MOST + 240
+    d = charge_dialog.ChargeDialog(gui.root, [{"name": str(i), "atoms": WATER}
+                                              for i in range(n)], "t", "x")
+    assert len(d.rows) == charge_dialog.MOST
+    d.rows[0].charge.set("1")
+    d.ok()
+    assert len(d.result) == n and d.result[0] == (1, 2) and d.result[-1] == (None, 1)
+    d = charge_dialog.ChargeDialog(gui.root, [{"name": str(i), "atoms": WATER}
+                                              for i in range(n)], "t", "x")
+    d.same.set("-1")
+    d.fill_all()
+    d.rows[0].charge.set("0")
+    d.ok()
+    assert d.result == [(0, 1)] + [(-1, 2)] * (n - 1)
+
+
+def test_every_look_can_show_a_missing_charge():
+    """The text must be readable on the yellow: at least 4.5 to 1 (WCAG)."""
+    from orca_workbench.core import theme
+
+    def light(colour):
+        parts = [int(colour[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
+        parts = [p / 12.92 if p <= 0.03928 else ((p + 0.055) / 1.055) ** 2.4 for p in parts]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+    for skin_id in ("default", "dark", "aero", "boombox"):
+        skin = theme.get_skin(skin_id)
+        yellow = skin["tags"]["nocharge"]
+        text = skin["tag_fg"] or "#000000"
+        a, b = sorted((light(yellow), light(text)), reverse=True)
+        assert (a + 0.05) / (b + 0.05) >= 4.5, (skin["id"], yellow, text)
+        assert yellow != skin["tags"]["locked"]
 
 
 def test_no_question_when_every_file_gives_a_charge(gui):
@@ -426,7 +523,7 @@ def test_pasted_coordinates_are_asked_for_too(gui):
         d.rows[0].charge.set("0")
         d.ok()
     gui.root.after(100, answer)
-    tab.on_paste_smiles()
+    tab.on_paste()
     mol, = gui.project.molecules
     assert (mol.filename, mol.charge, mol.multiplicity) == ("000", 0, 1)
     assert "pasted from clipboard" in mol.comment

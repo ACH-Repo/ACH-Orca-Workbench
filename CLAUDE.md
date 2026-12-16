@@ -1086,6 +1086,44 @@ off the core path and gracefully degradable.
   (h) Trying windows without disturbing the user: create a desktop with
   `CreateDesktopW`, start the script there, take pictures with `PrintWindow`.
 
+- **Dialog rework, run 2 of 4: copy, paste, undo, fewer windows** (same branch,
+  2026-12-16). Christian on run 1's charge window: a batch import must not be held
+  up, "We should use these sorts of additional pop-ups sparsely because they block
+  workflow."
+  (a) **Undo** (`core/undo.py`, `App.history`): ONE history for Molecules, Recipes
+  and Calculations. Wrap anything that changes rows in
+  `with app.history.step("removal of 3 molecules", "molecules"):`; it compares the
+  project before and after, so nothing has to be recorded by hand. Before writing a
+  file, `history.file(path)` (`gone=True`: undo deletes what the step made);
+  `history.wrote(path, data)` saves reading hundreds of new files back, which took
+  2.4 s for 300 of them on Windows. What cannot be undone: `history.note("... cannot
+  be undone.")`. `key=` makes typing in one field one step. A new action on rows
+  needs one of these, or Ctrl+Z skips it and may be refused later ("has been changed
+  since"). Undo never changes a `job_id`, a run folder or an .xyz it did not write.
+  `App.project` is a property: setting it empties the history and the notices.
+  After an undo `App._show_step` redraws and calls `after_undo(outcome)` on the tabs.
+  Keys: `App._undo_key` ignores text fields, other windows and the Report tab; on
+  Workflow it goes to the node graph's own undo.
+  (b) **Caps Lock**: `<Control-z>` does not fire with Caps Lock on, because the
+  keysym is `Z`. `keymap.sequence_variants` therefore adds `<Control-Lock-Z>`, which
+  does not catch Ctrl+Shift+Z. With both, the keysym is `z` again.
+  (c) **Text fields**: `shortcuts.forget_edits(parent)` when the fields are filled
+  with another record, or Ctrl+Z puts the old record's text into the new one.
+  (d) **Copied rows** travel as text on the clipboard: first line `rowcopy.MARK`,
+  then JSON (`core/rowcopy.py`). The text parser gets everything else.
+  (e) **Lines above the table** (`ui/notice.py`, `tab.notices.show(key, text,
+  buttons, kind)`) for what can wait; `nocharge` is the yellow row tag in
+  `theme.TAG_NAMES`. The charge window opens by itself only for exactly one
+  structure, and lists at most 60 (`charge_dialog.MOST`).
+  (f) **Project recipes**: `inputs.PROJECT_RECIPES` ("recipes"), a relative entry in
+  `recipe_dirs`.
+  (g) **Workflow**: `_add_after`; `SELECT_ADDED_NODE = False` switches off that the
+  new node gets selected.
+  (h) MoloM side, left uncommitted there for Christian: no "Could not open" when the
+  file of a round trip holds no atoms.
+  (i) `tests/test_rows.py` sends real key events; they need a shown window, which is
+  fine on the tests' own desktop.
+
 ## Open work / TODO
 - **MoloM side of the round trip** (found 2026-12-16, Christian decides; nothing
   was changed there): write charge and multiplicity into the .xyz (the JSON
@@ -1096,8 +1134,15 @@ off the core path and gracefully degradable.
 - **Hard-coded greys**: about 70 labels have one (`foreground="#444"` to `"#999"`);
   the 34 darkest, `#444` to `#666`, are hardly readable on Dark and Boombox.
   Replace by `style="Muted.TLabel"`.
-- **A sorted table cannot go back to its own order**, and moving molecules needs
-  that order (until the app is restarted). Fits into run 2 of the dialog rework.
+- ~~A sorted table cannot go back to its own order~~ **DONE 2026-12-16** (dialog
+  rework, run 2): the third click on the heading.
+- **Save as into another folder leaves `XYZ_INI` behind** (checked 2026-12-16): the
+  molecules point at files that are not there. Only the project's own `recipes`
+  folder is copied along. Also applies to the first save of a tempsave project
+  into another folder than the one the app was started in.
+- **F5 on the Workflow tab jumps to Calculations** (checked 2026-12-16):
+  `App._on_f5` compares `str(workflow_tab)` with `notebook.select()`, which is the
+  lazy placeholder. `App.current_tab()` gives the right answer.
 - ~~Rename the package, command and PyPI name to Orcastrator too?~~ **DECIDED
   2026-12-11: no.** `orca_workbench` / `orca-workbench` stay everywhere, and no
   `orcastrator` console entry point is added. Why it was even a question:

@@ -96,6 +96,9 @@ def install_global_text_shortcuts(root):
         root.bind_class(cls, "<Control-y>", _entry_redo, add="+")
         root.bind_class(cls, "<Control-Y>", _entry_redo, add="+")
         root.bind_class(cls, "<Control-Shift-Z>", _entry_redo, add="+")
+        root.bind_class(cls, "<Control-Shift-z>", _entry_redo, add="+")     # with Caps Lock
+        for _seq in ("<<Cut>>", "<<Paste>>", "<<PasteSelection>>"):
+            root.bind_class(cls, _seq, _entry_pasted, add="+")
         root.bind_class(cls, "<Control-Left>", lambda e: _entry_word_move(e, -1), add="+")
         root.bind_class(cls, "<Control-Right>", lambda e: _entry_word_move(e, +1), add="+")
         root.bind_class(cls, "<Control-Shift-Left>", lambda e: _entry_word_select(e, -1), add="+")
@@ -115,6 +118,7 @@ def install_global_text_shortcuts(root):
     root.bind_class("Text", "<Control-y>", _text_redo, add="+")
     root.bind_class("Text", "<Control-Y>", _text_redo, add="+")
     root.bind_class("Text", "<Control-Shift-Z>", _text_redo, add="+")
+    root.bind_class("Text", "<Control-Shift-z>", _text_redo, add="+")       # with Caps Lock
     root.bind_class("Text", "<Control-Left>", lambda e: _text_word_move(e, -1), add="+")
     root.bind_class("Text", "<Control-Right>", lambda e: _text_word_move(e, +1), add="+")
     root.bind_class("Text", "<Control-Shift-Left>", lambda e: _text_word_select(e, -1), add="+")
@@ -158,19 +162,64 @@ def _entry_state(w):
     return st
 
 
+def forget_edits(parent):
+    # type: (tk.Misc) -> None
+    """The fields in `parent` now show another record: what was typed for the one
+    before is nothing Ctrl+Z may bring back here."""
+    for w in parent.winfo_children():
+        if getattr(w, "_undo_state", None) is not None:
+            w._undo_state = None
+            _entry_baseline(w)
+        forget_edits(w)
+
+
+# Called when Ctrl+Z or Ctrl+Y finds nothing (more) to do in a field, with "Undo" or
+# "Redo". The main window says in the status line what Edit > Undo would do.
+on_nothing_left = None
+
+
+def _nothing_left(word):
+    if on_nothing_left is not None:
+        on_nothing_left(word)
+    return "break"
+
+
+def _entry_baseline(w):
+    # type: (tk.Widget) -> dict
+    """The history of a field, started anew if the program has filled the field
+    since: the steps in it belong to something else then."""
+    st = _entry_state(w)
+    try:
+        val = w.get()
+        if not st["undo"] or st["undo"][-1][0] != val:
+            st["undo"], st["redo"] = [(val, w.index("insert"))], []
+    except tk.TclError:
+        pass
+    return st
+
+
 def _entry_focus_baseline(event):
     """Seed the undo history with the value present when the field gains focus, and
     break any in-progress typing run so the next keystroke starts a fresh step."""
     w = _entry_widget(event)
     if w is None:
         return
+    _entry_baseline(w)["open_word"] = False
+
+
+def _entry_pasted(event):
+    """Cut and paste are one step each. (_entry_record does not see them.)"""
+    w = _entry_widget(event)
+    if w is None:
+        return
     st = _entry_state(w)
-    if not st["undo"]:
-        try:
-            st["undo"].append((w.get(), w.index("insert")))
-        except tk.TclError:
-            pass
-    st["open_word"] = False
+    try:
+        val, pos = w.get(), w.index("insert")
+    except tk.TclError:
+        return
+    if not st["undo"] or st["undo"][-1][0] != val:
+        st["undo"].append((val, pos))
+        st["redo"], st["open_word"] = [], False
 
 
 def _entry_record(event):
@@ -209,8 +258,14 @@ def _entry_record(event):
 
 def _entry_apply(w, val, pos):
     try:
-        w.delete(0, "end")
-        w.insert(0, val)
+        if str(w.cget("state")) != "normal":
+            return                              # locked since
+        var = str(w.cget("textvariable"))
+        if var:
+            w.setvar(var, val)                  # in one go, so nobody sees it empty
+        else:
+            w.delete(0, "end")
+            w.insert(0, val)
         w.icursor(pos)
     except tk.TclError:
         pass
@@ -220,9 +275,9 @@ def _entry_undo(event):
     w = _entry_widget(event)
     if w is None:
         return
-    st = _entry_state(w)
+    st = _entry_baseline(w)
     if len(st["undo"]) < 2:
-        return "break"
+        return _nothing_left("Undo")
     st["redo"].append(st["undo"].pop())
     val, pos = st["undo"][-1]
     _entry_apply(w, val, pos)
@@ -234,9 +289,9 @@ def _entry_redo(event):
     w = _entry_widget(event)
     if w is None:
         return
-    st = _entry_state(w)
+    st = _entry_baseline(w)
     if not st["redo"]:
-        return "break"
+        return _nothing_left("Redo")
     val, pos = st["redo"].pop()
     st["undo"].append((val, pos))
     _entry_apply(w, val, pos)
@@ -484,7 +539,7 @@ def _text_undo(event):
     try:
         event.widget.edit_undo()
     except tk.TclError:
-        pass
+        return _nothing_left("Undo")
     return "break"
 
 
@@ -492,7 +547,7 @@ def _text_redo(event):
     try:
         event.widget.edit_redo()
     except tk.TclError:
-        pass
+        return _nothing_left("Redo")
     return "break"
 
 

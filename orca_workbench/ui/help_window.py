@@ -76,7 +76,14 @@ TABLES_AND_KEYS = [
     ("In every table", [
         "Click selects a row. Ctrl+click adds or removes one, Shift+click and Shift+Up/Down "
         "select a range, Ctrl+A selects all.",
-        "A click on a column heading sorts by that column, another click turns the order round.",
+        "A click on a column heading sorts by that column, a second click turns the order "
+        "round, and a third one brings back the table's own order (in Recipes, the one by name).",
+        "Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes what was done to the rows of "
+        "Molecules, Recipes and Calculations: add, paste, remove, edit, move. The Edit menu says "
+        "what would be undone, the line at the bottom what was.",
+        "Jobs are never undone. A row whose calculation was submitted or run since stays as it "
+        "is, and Ctrl+Z says so. Deleted run folders do not come back either.",
+        "In a text field, Ctrl+Z undoes the typing in that field.",
         "Delete removes the selected rows.",
         "The keys work as soon as the pointer is over the table.",
     ]),
@@ -84,8 +91,9 @@ TABLES_AND_KEYS = [
         ("ok", "It has coordinates and can be calculated."),
         ("pending", "It has no coordinates yet. Press Generate XYZ, or double-click it to draw "
                     "them."),
-        ("check", "Please look at it: its charge is not known (? in column Q), or its SMILES no "
-                  "longer fits the geometry (outdated)."),
+        ("nocharge", "Its charge is not known (? in column Q), so it is not built. Press Set "
+                     "charges... above the table, or type it in on the right."),
+        ("check", "Please look at it: its SMILES no longer fits the geometry (outdated)."),
         ("failed", "No coordinates could be made from its SMILES. Select it to read why."),
         ("locked", "Locked by you. It cannot be changed or removed, and a double-click only shows "
                    "it."),
@@ -96,8 +104,11 @@ TABLES_AND_KEYS = [
         "the gateway, it is only shown.",
         "Right-click has the rest: only look at the geometry, or change the 2D structure.",
         "Ctrl+Enter makes coordinates from the SMILES of the selected rows.",
-        "Ctrl+V adds what is on the clipboard: a list of SMILES (one per line, with or without "
-        "a name) or the text of an .xyz file.",
+        "Ctrl+C copies the selected molecules. Ctrl+V adds them again as new rows with files of "
+        "their own, here or in another Orcastrator window: geometry, charge, multiplicity, "
+        "SMILES and comment, but not the lock and no calculations.",
+        "Ctrl+V also adds other text from the clipboard: a list of SMILES (one per line, with or "
+        "without a name) or the text of an .xyz file. What was copied last counts.",
         "Ctrl+L, or a click in the Lock column, locks and unlocks.",
         "Drag a row, or press Alt+Up / Alt+Down, to move it. The molecules are then numbered "
         "000, 001, ... again, unless one of them has a built calculation. Not "
@@ -105,8 +116,8 @@ TABLES_AND_KEYS = [
     ]),
     ("Molecules: charge and multiplicity", [
         "The charge comes from the comment line of the .xyz file if it is given there, else "
-        "from the SMILES. If neither says it, you are asked when you add the file. A molecule "
-        "without a charge is not built.",
+        "from the SMILES. If neither says it, you are asked when you add a single file; several "
+        "come in yellow, and the line above the table opens a window for all their charges.",
         "Multiplicity 1 means that all electrons are paired. 2 is one unpaired electron (a "
         "radical such as CH3 or NO2), 3 is two with parallel spins (such as O2), and so on.",
         "You can change both at any time; what does not fit the number of electrons is pointed "
@@ -136,6 +147,8 @@ TABLES_AND_KEYS = [
     ]),
     ("Recipes", [
         "Changes are saved at once. Double-click opens the file in the text editor.",
+        "Ctrl+C copies the selected recipes. Ctrl+V pastes them into the folder \"recipes\" "
+        "beside the project file. They belong to this project and go along with it.",
         "The line !!##COORDS_SEC##!! is replaced by the charge, the multiplicity and the "
         "coordinates of the molecule. The number of cores is read from the line %pal nprocs.",
         "Calc type, method and variant are the names of the folders a calculation is written "
@@ -156,6 +169,9 @@ NODE_GRAPHS = [
     ("Adding & wiring", [
         "Palette buttons / F3: add a node (F3 searches every type; try typing what you want "
         "to DO, e.g. 'align').",
+        "With one node selected, a palette button puts the new node to the right of it, "
+        "connects it where the pins fit, and selects it. So Molecules, Optimize, Frequencies, "
+        "Report, pressed one after another, make a finished chain.",
         "Drag output pin -> input pin: wire them. Dropping on an occupied SINGLE input "
         "REPLACES its old wire.",
         "Geometry inputs on calculation nodes (and on Combine / Filter) take SEVERAL wires: "
@@ -197,7 +213,8 @@ NODE_GRAPHS = [
         "Select a node first: run only that network.",
     ]),
     ("Good to know", [
-        "Ctrl+Z / Ctrl+Y: undo / redo graph edits.",
+        "Ctrl+Z / Ctrl+Y: undo / redo graph edits. The calculations made by Generate are undone "
+        "on the Calculations tab.",
         "A node that has run locks its recipe and can't be deleted (delete its calcs first). "
         "Report nodes stay editable.",
         "A Combine that feeds a calculation must have a NAME, a charge and a multiplicity: "

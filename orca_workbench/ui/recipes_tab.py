@@ -19,10 +19,13 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from typing import Optional
 
+from orca_workbench import APP_NAME
 from orca_workbench.core import inputs as inputs_mod
+from orca_workbench.core import rowcopy
 from orca_workbench.core.inputs import COORDS_PLACEHOLDER, Recipe
 from orca_workbench.ui import extprog
-from orca_workbench.ui.shortcuts import install_text_shortcuts, install_tree_shift_select
+from orca_workbench.ui.shortcuts import (forget_edits, install_text_shortcuts,
+                                         install_tree_shift_select)
 from orca_workbench.ui.tooltip import tip
 
 
@@ -74,9 +77,10 @@ class RecipesTab(ttk.Frame):
         # isn't fat-fingered next to the routine buttons.
         b_del.pack(side=tk.LEFT, padx=(40, 2))
         tip(b_new, "Add an empty recipe. It is saved at once.")
-        tip(b_dup, "Make a copy of the selected recipe.")
-        tip(b_del, "Delete the files of the selected recipes for good. To only hide a folder, "
-                   "use Manage folders.")
+        tip(b_dup, "Make a copy of the selected recipe. Ctrl+C and Ctrl+V copy into the "
+                   "project's own recipes folder.")
+        tip(b_del, "Delete the files of the selected recipes. Ctrl+Z brings them back until you "
+                   "close the program.")
         tip(b_addfolder, "Show the recipes of another folder too.")
         tip(b_managefolder, "Change the order of the recipe folders, choose where new recipes "
                             "go, or take a folder off the list. No files are deleted.")
@@ -144,6 +148,10 @@ class RecipesTab(ttk.Frame):
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         self.tree.bind("<Control-a>", self._select_all)
         self.tree.bind("<Control-A>", self._select_all)
+        for key in ("<Control-c>", "<Control-C>"):
+            self.tree.bind(key, lambda e: (self.on_copy(), "break")[1])
+        for key in ("<Control-v>", "<Control-V>"):
+            self.tree.bind(key, lambda e: (self.on_paste(), "break")[1])
         install_tree_shift_select(self.tree)
         self.tree.bind("<Delete>", lambda e: (self.on_delete(), "break")[1])
         self.tree.bind("<Double-1>", self._on_double_click)
@@ -375,6 +383,7 @@ class RecipesTab(ttk.Frame):
             self.text.delete("1.0", tk.END)
             self.text.insert("1.0", r.template)
             self.text.edit_reset()        # baseline: don't let Ctrl+Z undo the load
+            forget_edits(self)
             self.text.edit_modified(False)
         finally:
             self._suppress = False
@@ -427,6 +436,29 @@ class RecipesTab(ttk.Frame):
                 pass
         self._flush_id = self.after(500, self._flush)
 
+    def _step(self, label, key=None):
+        """Everything that happens inside is one Ctrl+Z (core/undo.py)."""
+        return self.app.history.step(label, "recipes", key=key)
+
+    def settle(self):
+        """Ctrl+Z is about to run: take over what was typed just now."""
+        if self._flush_id is not None:
+            self.after_cancel(self._flush_id)
+            self._flush()
+
+    def after_undo(self, outcome):
+        if outcome.step.tab != "recipes":
+            return
+        rows = [p for p in outcome.rows if self.tree.exists(p)]
+        # The editor still shows the recipe as it was before.
+        self._selected_path, self._editor_path = None, None
+        if rows:
+            self.tree.selection_set(rows)
+            self.tree.see(rows[0])
+            self._on_select(None)
+        else:
+            self._clear_editor()
+
     def _flush(self):
         self._flush_id = None
         r = self._current_recipe()
@@ -436,6 +468,16 @@ class RecipesTab(ttk.Frame):
         if not newname:
             self._set_status("! name required", "#b00000")
             return
+        with self._step("change of the recipe '{}'".format(r.name),
+                        key=("recipe", r.source_path)) as step:
+            if not self._save_edit(r, newname, step):
+                return
+        self._update_placeholder_warning()
+        self._rerender_tree(preserve_editor=True)
+        self._set_status("saved", "#1a7a1a")
+
+    def _save_edit(self, r, newname, step):
+        # type: (Recipe, str, object) -> bool
         oldname = r.name
         r.calctype = self.calctype_var.get().strip() or "SP"
         r.method_label = self.method_var.get().strip() or "method"
@@ -443,11 +485,14 @@ class RecipesTab(ttk.Frame):
         r.favorite = bool(self.favorite_var.get())
         r.template = self.text.get("1.0", tk.END).rstrip() + "\n"
         r.name = newname
+        if r.source_path:
+            self.app.history.file(r.source_path, gone=True)
         try:
             inputs_mod.save_recipe(r, self.app.recipe_dir)  # stable file → in-place update
         except Exception as e:
             self._set_status("save failed: {}".format(e), "#b00000")
-            return
+            return False
+        step.rows.append(r.source_path)
         # Keep our identity keys in sync: a brand-new recipe gains a source_path on
         # first save, changing its tree iid — without this the re-render below would
         # reload the editor (and reset the cursor) on the next keystroke.
@@ -464,9 +509,7 @@ class RecipesTab(ttk.Frame):
             if n:
                 self.app.mark_dirty()
                 self.app.refresh_all_tabs()
-        self._update_placeholder_warning()
-        self._rerender_tree(preserve_editor=True)
-        self._set_status("saved", "#1a7a1a")
+        return True
 
     def _on_favorite_toggle(self):
         # Apply favourite immediately (no debounce) so the pin is snappy.
@@ -520,11 +563,13 @@ class RecipesTab(ttk.Frame):
         target = self._choose_new_recipe_dir()
         if target is None:
             return                                   # cancelled
-        try:
-            inputs_mod.save_recipe(recipe, target)   # source_path None → new file
-        except Exception as e:
-            messagebox.showerror("Could not create recipe", str(e))
-            return
+        with self._step("new recipe '{}'".format(recipe.name)) as step:
+            self._ensure_recipe_dir_registered(target)
+            try:
+                self._write_new(recipe, target, step)
+            except Exception as e:
+                messagebox.showerror("Could not create recipe", str(e))
+                return
         new_path = recipe.source_path
         self.app.reload_recipes()
         self._selected_path = new_path
@@ -548,10 +593,9 @@ class RecipesTab(ttk.Frame):
         from orca_workbench.core import config as config_mod
         remembered = config_mod.get("new_recipe_dir", "") or ""
         if remembered and os.path.isdir(remembered):
-            # Register it in THIS project too — the preference is per user, so a
-            # different project would otherwise save the recipe into a folder it
-            # doesn't load, and the new recipe would never appear in the list.
-            self._ensure_recipe_dir_registered(remembered)
+            # (The caller registers it in THIS project too — the preference is per
+            # user, so a different project would otherwise save the recipe into a
+            # folder it doesn't load, and it would never appear in the list.)
             return remembered
         dlg = _NewRecipeLocationDialog(self, self.app)
         if dlg.result is None:
@@ -559,16 +603,77 @@ class RecipesTab(ttk.Frame):
         path, remember = dlg.result
         if remember:
             config_mod.set_value("new_recipe_dir", path)
-        # A folder outside the project's recipe list would save the file where the
-        # tab can't see it — register it so the new recipe actually shows up.
-        self._ensure_recipe_dir_registered(path)
         return path
 
+    def _write_new(self, recipe, folder, step):
+        # type: (Recipe, str, object) -> None
+        """Save a new recipe as a file of its own in `folder`, within `step`."""
+        inputs_mod.save_recipe(recipe, folder)       # source_path None → new file
+        self.app.history.file(recipe.source_path, before=None, gone=True)
+        step.rows.append(recipe.source_path)
+
+    # ---------------------------------------------------------- copy and paste
+
+    def on_copy(self):
+        """Ctrl+C: the selected recipes as text on the clipboard (core/rowcopy.py)."""
+        self.settle()
+        recipes = [self._recipe_by_path(p) for p in self.tree.selection()]
+        recipes = [r for r in recipes if r is not None]
+        if not recipes:
+            self.app.set_status("Select the recipes to copy first.")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(rowcopy.to_text("recipes", [r.to_dict() for r in recipes]))
+        self.app.set_status("Copied {}. Ctrl+V pastes {} into this project or one in another {} "
+                            "window.".format(_many(recipes), "it" if len(recipes) == 1 else "them",
+                                             APP_NAME))
+
+    def on_paste(self):
+        """Ctrl+V: copied recipes as new files in the folder "recipes" beside the
+        project file. They belong to this project only, and go along with it."""
+        try:
+            data = rowcopy.from_text(self.clipboard_get())
+        except tk.TclError:
+            data = None                 # empty, or a picture
+        except ValueError as e:
+            self.app.set_status(str(e))
+            return
+        items, elsewhere = rowcopy.split(data, "recipes")
+        if not items:
+            self.app.set_status(elsewhere or "There are no copied recipes on the clipboard.")
+            return
+        self.settle()
+        folder = os.path.join(self.app.project.root(), inputs_mod.PROJECT_RECIPES)
+        new = []
+        with self._step("pasting") as step:
+            try:
+                self._ensure_recipe_dir_registered(inputs_mod.PROJECT_RECIPES)
+                used = {r.name for r in self.app.recipes}
+                for item in items:
+                    recipe = Recipe.from_dict(dict(item, created_at=None, favorite=False))
+                    recipe.name = rowcopy.copy_name(recipe.name, used)
+                    used.add(recipe.name)
+                    self._write_new(recipe, folder, step)
+                    new.append(recipe)
+            except (KeyError, TypeError, ValueError, OSError) as e:
+                messagebox.showerror("Could not paste", "The recipes could not be saved in {}:"
+                                                        "\n{}".format(folder, e))
+            step.label = "pasting of {}".format(_many(new))
+        self._selected_path = new[0].source_path if len(new) == 1 else None
+        self.app.reload_recipes()
+        if not new:
+            return
+        self.tree.selection_set([r.source_path for r in new])
+        self.tree.see(new[0].source_path)
+        self.app.set_status("Pasted {} into {}.".format(_many(new), folder))
+
     def _ensure_recipe_dir_registered(self, path):
+        """`path` may be relative to the project, as it then stands in its list."""
         from orca_workbench.ui.app import DEFAULT_RECIPE_SENTINEL
         try:
             dirs = list(self.app.project.recipe_dirs) or [DEFAULT_RECIPE_SENTINEL]
-            if any(self.app._resolve_recipe_dir(d) == path for d in dirs):
+            wanted = _same(self.app._resolve_recipe_dir(path))
+            if any(_same(self.app._resolve_recipe_dir(d)) == wanted for d in dirs):
                 return
             dirs.append(path)
             self.app.project.recipe_dirs = dirs
@@ -596,25 +701,29 @@ class RecipesTab(ttk.Frame):
         recipes = [r for r in recipes if r is not None and r.source_path]
         if not recipes:
             return
-        tail = ("\n\nThis permanently deletes the file(s) from disk and cannot be undone. "
-                "(To stop showing a whole folder without deleting files, cancel and use "
-                "Manage folders.)")
+        tail = ("\n\nCtrl+Z brings them back, but only until you close the program. (To stop "
+                "showing a whole folder without deleting files, cancel and use Manage "
+                "folders.)")
         if len(recipes) == 1:
-            prompt = "Permanently delete the recipe '{}' from disk?\n\nFile: {}{}".format(
-                recipes[0].name, recipes[0].source_path, tail)
+            prompt = "Delete the recipe '{}' from disk?\n\nFile: {}{}".format(
+                recipes[0].name, recipes[0].source_path, tail.replace("them", "it"))
         else:
             preview = "\n".join("  - " + r.name for r in recipes[:8])
             extra = "" if len(recipes) <= 8 else "\n  ... ({} more)".format(len(recipes) - 8)
-            prompt = "Permanently delete {} recipe file(s) from disk?\n\n{}{}{}".format(
+            prompt = "Delete {} recipe files from disk?\n\n{}{}{}".format(
                 len(recipes), preview, extra, tail)
         if not messagebox.askyesno("Delete recipe files", prompt):
             return
         failures = []
-        for r in recipes:
-            try:
-                os.remove(r.source_path)
-            except OSError as e:
-                failures.append("{}: {}".format(r.name, e))
+        self.settle()
+        with self._step("deletion of {}".format(_many(recipes))) as step:
+            for r in recipes:
+                self.app.history.file(r.source_path, gone=True)
+                try:
+                    os.remove(r.source_path)
+                    step.rows.append(r.source_path)
+                except OSError as e:
+                    failures.append("{}: {}".format(r.name, e))
         self._selected_path = None
         self.app.reload_recipes()
         if failures:
@@ -698,6 +807,19 @@ class _NewRecipeLocationDialog(tk.Toplevel):
                 return
         self.result = (path, bool(self._remember.get()))
         self.destroy()
+
+
+def _many(recipes):
+    # type: (list) -> str
+    """"the recipe 'OPT'" or "3 recipes"."""
+    if len(recipes) == 1:
+        return "the recipe '{}'".format(recipes[0].name)
+    return "{} recipes".format(len(recipes))
+
+
+def _same(path):
+    # type: (str) -> str
+    return os.path.normcase(os.path.abspath(path))
 
 
 def _fmt_created(iso):

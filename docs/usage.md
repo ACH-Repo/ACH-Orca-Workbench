@@ -70,15 +70,60 @@ gives one:
    (`... (charge -3, outer ligands bare)`), or the formal charges in a `.mol`
    or `.sdf`;
 2. the SMILES, if the file has one that describes exactly these atoms;
-3. you: a window lists the structures whose charge is not known.
+3. you. If a single structure has no charge, a window asks for it. If several
+   have none, they are imported without a question: their rows are yellow, and a
+   line above the table says how many there are. **Set charges...** in that line
+   opens one window for all of them, where one charge can be filled in for all at
+   once. The line and the colour go away when the charges are set.
 
-If you choose **Decide later**, the molecule has a **?** in column Q and its
-calculations are not built, neither in the app nor by `--execute_project`. Before,
-such a molecule got the charge 0 without a word.
+A molecule without a charge has a **?** in column Q and its calculations are not
+built, neither in the app nor by `--execute_project`. Before, such a molecule got
+the charge 0 without a word.
 
 Charge and multiplicity can be changed in the form at any time. The form points
 out a multiplicity that does not fit the number of electrons, but lets you keep
 it. The JSON string in the project's `.xyz` file follows what you enter.
+
+## Copying rows
+
+**Molecules.** Ctrl+C copies the selected rows, Ctrl+V adds them again at the end
+of the table, here or in another Orcastrator window. A copy has an `.xyz` file of
+its own and takes the geometry, charge, multiplicity, SMILES and comment along. It
+is not locked, also if the original is, and it has no calculations. Text from
+other programs (a list of SMILES, an `.xyz` file) is pasted with Ctrl+V as before:
+whatever was copied last counts.
+
+**Recipes.** Ctrl+V puts copied recipes into the folder `recipes` beside the
+project file and adds that folder to the project's recipe folders. They belong to
+this project, go along with **Save as** into another folder and into an archive,
+and stay when Orcastrator is updated. In a project that has not been saved yet the
+folder is beside `tempsave.orcast`, i.e. where the program was started.
+
+**Calculations.** Ctrl+C and Ctrl+V add follow-up calculations, as before.
+
+## Undo and redo
+
+Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes the last 100 things done to the
+rows of Molecules, Recipes and Calculations: adding, importing, pasting, removing,
+editing, moving, locking, new coordinates, a geometry saved in MoloM, constraints,
+parents, what Workflow generated, deleted recipe files. The three tabs share one
+history, because removing a molecule also removes its calculations; the program
+goes to the tab where the change was. The **Edit** menu names the next step, and the
+line at the bottom says what was undone.
+
+- **Jobs are not undone.** Submitting, running and DECONSTRUCT cannot be taken back.
+  The first Ctrl+Z after one of them says so, the next one goes on with what was
+  before. A row whose calculation was submitted or run since is left as it is.
+- **Result files are not touched.** The `.xyz` file of an undone import stays in
+  `XYZ_INI`, as it does after Remove.
+- If a file was changed by another program since, the step is not undone, and the
+  line at the bottom says why.
+- A calculation that was built stays built only if its input still fits; otherwise
+  it has to be built again.
+- In a text field, Ctrl+Z undoes the typing in that field. The node graph on the
+  Workflow tab has an undo of its own.
+- The history is emptied when another project is opened, when the project is saved
+  in another folder, and when the program is closed.
 
 ## When a metal complex gets no coordinates
 

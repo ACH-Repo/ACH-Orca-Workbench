@@ -59,7 +59,7 @@ _REQUIRED_KEYS = (
 # `tags` dict covers these so re-skinning re-tints all status rows in one pass.
 TAG_NAMES = (
     # Molecules tab
-    "pending", "failed", "ok", "locked", "check",
+    "pending", "failed", "ok", "locked", "check", "nocharge",
     # Calculations tab lifecycle
     "notbuilt", "waiting", "built", "running", "done", "error",
     "skipped", "interrupted",
@@ -73,7 +73,7 @@ def _light_tags():
     # here so the default + bright skins reproduce the familiar pastel scheme.
     return {
         "pending": "#fffde7", "failed": "#ffebee", "ok": "", "locked": "#dcdcdc",
-        "check": "#ffe0b2",
+        "check": "#ffe0b2", "nocharge": "#fff04d",
         "notbuilt": "#fffde7", "waiting": "#eeeeee", "built": "", "running": "#e3f2fd",
         "done": "#e8f5e9", "error": "#ffebee", "skipped": "#ede7f6",
         "interrupted": "#ffe0b2", "divider": "#dfe3e8",
@@ -218,7 +218,7 @@ _SKINS = [
         "tooltip_fg": "#f0f0f0",
         "tags": {
             "pending": "#4a4526", "failed": "#4a2323", "ok": "", "locked": "#3a3a3a",
-            "check": "#5c3d10",
+            "check": "#5c3d10", "nocharge": "#665900",
             "notbuilt": "#4a4526", "waiting": "#333333", "built": "", "running": "#12384f",
             "done": "#1e3a24", "error": "#4a2323", "skipped": "#33294a",
             "interrupted": "#4a3a1e", "divider": "#2d2d30",
@@ -246,7 +246,7 @@ _SKINS = [
         "tooltip_fg": "#0d3b5e",
         "tags": {
             "pending": "#fff4c2", "failed": "#ffd9d9", "ok": "", "locked": "#cfe0ee",
-            "check": "#ffd9a0",
+            "check": "#ffd9a0", "nocharge": "#ffec57",
             "notbuilt": "#fff4c2", "waiting": "#e3eef5", "built": "", "running": "#cfeefb",
             "done": "#d6f5d9", "error": "#ffd9d9", "skipped": "#e6ddf7",
             "interrupted": "#ffe6c2", "divider": "#bfe3f7",
@@ -274,7 +274,7 @@ _SKINS = [
         "tooltip_fg": "#39ff7a",
         "tags": {
             "pending": "#3a3520", "failed": "#5a2b2b", "ok": "", "locked": "#2e3236",
-            "check": "#5c3d10",
+            "check": "#5c3d10", "nocharge": "#665900",
             "notbuilt": "#3a3520", "waiting": "#2e3236", "built": "", "running": "#12332a",
             "done": "#1f5a34", "error": "#5a2b2b", "skipped": "#2e2a3a",
             "interrupted": "#4a3a1e", "divider": "#3a3f44",

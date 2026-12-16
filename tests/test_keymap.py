@@ -90,11 +90,11 @@ def test_sequence_variants_letter_both_cases():
     # (this was the 'rebind to Ctrl+Shift+M does nothing' bug).
     v3 = keymap.sequence_variants("<Control-Shift-m>")
     assert "<Control-Shift-m>" in v3 and "<Control-Shift-M>" in v3
-    # a MODIFIED key WITHOUT Shift binds ONLY the base letter — adding the upper-case
-    # form would also capture Ctrl+Shift+<key>, stealing it from a separate Shift
-    # shortcut (Ctrl+S / Ctrl+Shift+S, Ctrl+N / Ctrl+Shift+N).
-    assert keymap.sequence_variants("<Control-s>") == ["<Control-s>"]
-    assert keymap.sequence_variants("<Control-n>") == ["<Control-n>"]
+    # a MODIFIED key WITHOUT Shift binds the upper-case form only together with Caps
+    # Lock — the plain one would also capture Ctrl+Shift+<key>, stealing it from a
+    # separate Shift shortcut (Ctrl+S / Ctrl+Shift+S, Ctrl+N / Ctrl+Shift+N).
+    assert keymap.sequence_variants("<Control-s>") == ["<Control-s>", "<Control-Lock-S>"]
+    assert keymap.sequence_variants("<Control-n>") == ["<Control-n>", "<Control-Lock-N>"]
     # ...so Ctrl+S and Ctrl+Shift+S don't collide
     assert "<Control-s>" not in keymap.sequence_variants("<Control-Shift-S>")
     # non-letter keys are bound as-is

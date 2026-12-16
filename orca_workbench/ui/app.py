@@ -18,10 +18,11 @@ from orca_workbench.core import diagnostics as diag
 from orca_workbench.core import procs
 from orca_workbench.core import features
 from orca_workbench.core import theme as theme_mod
+from orca_workbench.core import undo as undo_mod
 from orca_workbench.core import inputs as inputs_mod
 from orca_workbench.core.inputs import Recipe
 from orca_workbench.core.project import (
-    LEGACY_PROJECT_EXT, PROJECT_EXT, TEMPSAVE_NAME, Project, find_tempsave,
+    LEGACY_PROJECT_EXT, PROJECT_EXT, TEMPSAVE_NAME, Molecule, Project, find_tempsave,
     is_legacy_project_path, is_tempsave_path, load_project, project_filetypes,
     save_project, with_project_ext)
 from orca_workbench.ui import error_window
@@ -30,6 +31,7 @@ from orca_workbench.ui import starting as starting_mod
 from orca_workbench.ui import help_window
 from orca_workbench.ui import tooltip as tooltip_mod
 from orca_workbench.ui.modal import make_modal
+from orca_workbench.ui import shortcuts as shortcuts_mod
 from orca_workbench.ui.shortcuts import bind_mousewheel, install_global_text_shortcuts
 from orca_workbench.ui.tooltip import tip
 
@@ -74,6 +76,19 @@ def _maximize(root):
         pass
 
 
+# One sentence on what each tab is for, shown on the tab itself.
+_TAB_TIPS = {
+    "Molecules": "The structures to calculate: import, draw or look them up, and set charge and "
+                 "multiplicity.",
+    "Recipes": "ORCA input templates: method, basis set and settings that a calculation uses.",
+    "Calculations": "Which molecule is calculated with which recipe. Build, submit and follow "
+                    "the jobs here.",
+    "Report": "Collect the results of finished calculations in a JSON or CSV file.",
+    "Workflow": "Draw a chain of steps, e.g. optimize, then frequencies, and make all its "
+                "calculations at once.",
+}
+
+
 class App(object):
     def __init__(self, root, project_path=None):
         # type: (tk.Tk, Optional[str]) -> None
@@ -85,6 +100,11 @@ class App(object):
         root.geometry("1100x720")          # fallback size if maximising fails
         _maximize(root)
 
+        # Ctrl+Z for the rows of Molecules, Recipes and Calculations. Before the
+        # first project, because every change of project empties it.
+        self.history = undo_mod.History(Project())
+        self.history.busy = self._undo_busy
+        self.molecules_tab = None
         self.project = Project()
         self.recipes = []  # type: List[Recipe]
         self.recipe_dir = DEFAULT_RECIPE_DIR          # primary dir (where new recipes save)
@@ -97,6 +117,7 @@ class App(object):
         # has been given a path via Save/Save As.
         self.autosave_enabled = bool(config_mod.get("autosave", True))
         self._autosave_after_id = None
+        self._said = ""                 # the last message of the status line
         # Tooltips on/off (per-user). Apply before any tab builds its tips.
         # Simple/gateway mode forces them off — hover tooltips spawn a Toplevel
         # (extra X round-trips), which we avoid on a high-latency link.
@@ -112,6 +133,7 @@ class App(object):
                 self._build_layout()
             # App-wide Ctrl+A (select all) in every entry/text widget.
             install_global_text_shortcuts(self.root)
+            shortcuts_mod.on_nothing_left = self._field_has_none
             with diag.timed("startup:reload_recipes"):
                 self.reload_recipes()
             with diag.timed("startup:refresh_all_tabs"):
@@ -138,6 +160,18 @@ class App(object):
         # tables until the user alt-tabs out and back. Forcing focus once after
         # the window is mapped fixes that without the alt-tab dance.
         self.root.after(80, self._grab_initial_focus)
+
+    @property
+    def project(self):
+        # type: () -> Project
+        return self._project
+
+    @project.setter
+    def project(self, project):
+        self._project = project
+        self.history.reset(project)
+        if self.molecules_tab is not None:
+            self.molecules_tab.notices.clear()      # they speak of the old one
 
     def _grab_initial_focus(self):
         try:
@@ -218,6 +252,12 @@ class App(object):
         filemenu.add_command(label="Quit", command=self.on_quit)
         menubar.add_cascade(label="File", menu=filemenu)
 
+        # The entries say what would be undone; they are filled in when the menu opens.
+        self._edit_menu = tk.Menu(menubar, tearoff=0, postcommand=self._fill_edit_menu)
+        self._edit_menu.add_command(label="Undo", command=self.on_undo, accelerator="Ctrl+Z")
+        self._edit_menu.add_command(label="Redo", command=self.on_redo, accelerator="Ctrl+Y")
+        menubar.add_cascade(label="Edit", menu=self._edit_menu)
+
         # (No top-level Recipes menu — its Reload / Add folder / Manage folders all
         # live as buttons on the Recipes tab now.)
 
@@ -272,6 +312,9 @@ class App(object):
             "app.import_files": self._import_files_shortcut,
             "app.refresh": self._on_f5,
         }
+        # These look at where the key was pressed: in a text field it is the field's.
+        self._key_actions = {"app.undo": lambda e: self._undo_key(e, self.on_undo),
+                             "app.redo": lambda e: self._undo_key(e, self.on_redo)}
         self._bound_global = {}   # action_id -> [sequences currently bound]
         self.apply_global_keymap()
 
@@ -279,15 +322,20 @@ class App(object):
         """(Re)bind the app-wide shortcuts from the current keymap — called at startup
         and whenever the Keyboard-shortcuts dialog changes one, so rebinds apply live."""
         from orca_workbench.core import keymap
-        for aid, cb in getattr(self, "_global_actions", {}).items():
+        actions = {aid: (lambda e, c=cb: c()) for aid, cb in self._global_actions.items()}
+        actions.update(self._key_actions)
+        for aid, cb in actions.items():
             for old in self._bound_global.get(aid, []):
                 try:
                     self.root.unbind_all(old)
                 except tk.TclError:
                     pass
             bound = []
-            for seq in keymap.sequence_variants(keymap.sequence(aid)):
-                self.root.bind_all(seq, lambda e, c=cb: c())
+            variants = keymap.sequence_variants(keymap.sequence(aid))
+            if aid == "app.redo" and not keymap.is_overridden(aid):
+                variants += keymap.sequence_variants("<Control-Shift-Z>")   # the other habit
+            for seq in variants:
+                self.root.bind_all(seq, cb)
                 bound.append(seq)
             self._bound_global[aid] = bound
 
@@ -449,6 +497,7 @@ class App(object):
             self._add_lazy_tab("workflow_tab", " Workflow", self._wf_swatch,
                                "orca_workbench.ui.workflow_tab", "WorkflowTab")
 
+        tooltip_mod.tip_tabs(self.notebook, _TAB_TIPS)
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         # Ctrl+PageDown / Ctrl+PageUp cycle the major tabs right / left (the
         # convention in browsers, editors, and most notebooks). Bound app-wide.
@@ -730,8 +779,12 @@ class App(object):
             self.set_status("Autosave failed: {}".format(e))
             return
         self.mark_clean()
-        self.set_status("Autosaved {} at {}".format(
-            os.path.basename(self.project.path), time.strftime("%H:%M:%S")))
+        # Beside the last message, not in its place: that may have been the only
+        # word on what Ctrl+Z just did.
+        saved = "autosaved {} at {}".format(
+            os.path.basename(self.project.path), time.strftime("%H:%M:%S"))
+        self.status_var.set("{}   [{}]".format(self._said, saved) if self._said
+                            else saved[0].upper() + saved[1:])
 
     def _update_title(self):
         # Full absolute path (not just the basename) so it's always clear WHICH file /
@@ -743,6 +796,7 @@ class App(object):
 
     def set_status(self, msg):
         # type: (str) -> None
+        self._said = msg
         self.status_var.set(msg)
 
     def refresh_all_tabs(self):
@@ -751,6 +805,97 @@ class App(object):
             tab = getattr(self, tab_name, None)
             if tab is not None and hasattr(tab, "refresh"):
                 tab.refresh()
+
+    # -------------------------------------------------------- undo and redo
+
+    def current_tab(self):
+        # type: () -> str
+        """The name of the tab in front, as in `_select_tab`: "molecules_tab", ..."""
+        sel = self.notebook.select()
+        if sel in self._lazy_tabs:
+            return self._lazy_tabs[sel]["attr"]
+        for attr in ("molecules_tab", "recipes_tab", "calculations_tab", "report_tab"):
+            if str(getattr(self, attr, None)) == sel:
+                return attr
+        return ""
+
+    def on_undo(self):
+        """Edit > Undo. The node graph has a history of its own."""
+        if self.current_tab() == "workflow_tab":
+            self._ensure_tab("workflow_tab").on_undo()
+        else:
+            self._travel(self.history.undo)
+
+    def on_redo(self):
+        if self.current_tab() == "workflow_tab":
+            self._ensure_tab("workflow_tab").on_redo()
+        else:
+            self._travel(self.history.redo)
+
+    def _undo_key(self, event, go):
+        """Ctrl+Z or Ctrl+Y anywhere. Not in a text field, which has its own undo,
+        nor in another window."""
+        path = str(event.widget)
+        try:
+            kind = self.root.tk.call("winfo", "class", path)
+            window = str(self.root.tk.call("winfo", "toplevel", path))
+        except tk.TclError:
+            return None
+        if window != str(self.root) or self.current_tab() == "report_tab":
+            return None
+        if kind in ("Entry", "TEntry", "Text", "Spinbox", "TSpinbox"):
+            return None
+        if kind == "TCombobox" and str(self.root.tk.call(path, "cget", "-state")) != "readonly":
+            return None
+        go()
+        return "break"
+
+    def _field_has_none(self, word):
+        """Ctrl+Z in a text field with nothing (more) to undo. It does not go on to
+        the rows by itself: the cursor is in a field right after Add, and a key too
+        many should not take out a molecule."""
+        rows = self.history.undo_label if word == "Undo" else self.history.redo_label
+        text = "Nothing to {} in this field.".format(word.lower())
+        if rows:
+            text += " For '{}' use Edit > {}.".format(rows, word)
+        self.set_status(text)
+
+    def _travel(self, go):
+        for tab in (self.recipes_tab, self.molecules_tab):
+            if tab is not None:
+                tab.settle()            # what is typed but not yet taken over
+        out = go()
+        if out.done:
+            self.mark_dirty()
+            self._show_step(out)
+        self.set_status(out.text)
+
+    def _show_step(self, out):
+        """Draw what an undone or redone step changed, in the tab it belongs to."""
+        step = out.step
+        if step.tab == "recipes" or step.recipe_dirs is not None:
+            self.reload_recipes()       # draws all tabs
+        else:
+            self.refresh_all_tabs()
+        if self.current_tab() != step.tab + "_tab":
+            self._select_tab(step.tab + "_tab")
+        for tab in (self.molecules_tab, self.recipes_tab, self.calculations_tab):
+            if tab is not None:
+                tab.after_undo(out)
+
+    def _undo_busy(self, record):
+        # type: (object) -> Optional[str]
+        tab = self.molecules_tab if isinstance(record, Molecule) else self.calculations_tab
+        return tab.busy(record) if tab is not None else None
+
+    def _fill_edit_menu(self):
+        graph = self.current_tab() == "workflow_tab"
+        for i, (word, label) in enumerate((("Undo", self.history.undo_label),
+                                           ("Redo", self.history.redo_label))):
+            text = "{} (node graph)".format(word) if graph else \
+                "{} {}".format(word, label) if label else word
+            self._edit_menu.entryconfigure(
+                i, label=text, state=tk.NORMAL if graph or label is not None else tk.DISABLED)
 
     def _resolve_recipe_dir(self, d):
         # type: (str) -> str
@@ -946,11 +1091,16 @@ class App(object):
         if path != chosen and os.path.exists(path) and not messagebox.askyesno(
                 "Replace file?", "{} already exists.\n\nReplace it?".format(path)):
             return False
+        old_root = self.project.root()
         try:
             save_project(self.project, path)
         except Exception as e:
             messagebox.showerror("Save failed", str(e))
             return False
+        if inputs_mod.PROJECT_RECIPES in self.project.recipe_dirs:
+            # The project's own recipes lie beside its file, so they go along.
+            inputs_mod.copy_project_recipes(old_root, self.project.root())
+            self.reload_recipes()
         # If we were autosaving to a scratch tempsave, it's now superseded — remove it
         # so it doesn't linger and re-prompt on the next launch in this folder.
         if (is_tempsave_path(prev)
@@ -988,7 +1138,8 @@ class App(object):
             self.set_status("That recipe directory is already in the list.")
             return
         dirs.append(path)
-        self.project.recipe_dirs = dirs
+        with self.history.step("new recipe folder", "recipes"):
+            self.project.recipe_dirs = dirs
         self.mark_dirty()
         self.reload_recipes()
         self.set_status("Added recipe directory: {}".format(path))
@@ -996,10 +1147,14 @@ class App(object):
     def on_manage_recipe_dirs(self):
         """Open the dialog to remove / reorder recipe folders or set the primary."""
         # Ensure there's an explicit list to manage (seed from the current view).
+        before = list(self.project.recipe_dirs)
         if not self.project.recipe_dirs:
             self.project.recipe_dirs = [DEFAULT_RECIPE_SENTINEL]
         dlg = _RecipeDirsDialog(self.root, self)
         if dlg.changed:
+            after, self.project.recipe_dirs = self.project.recipe_dirs, before
+            with self.history.step("change of the recipe folders", "recipes"):
+                self.project.recipe_dirs = after
             self.mark_dirty()
             self.reload_recipes()
 

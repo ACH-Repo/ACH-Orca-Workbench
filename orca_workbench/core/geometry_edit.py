@@ -81,6 +81,12 @@ class GeometryEdit(object):
         self._last_atoms = self.start_atoms
         self._last_smiles = mol.smiles
 
+    def went_back(self, atoms):
+        # type: (list) -> None
+        """The last save was undone in the app: `atoms` is the geometry now, and
+        the next save is compared with it."""
+        self._last_atoms, self._last_smiles = list(atoms), self.mol.smiles
+
     def take(self, atoms, comment=""):
         # type: (list, str) -> Outcome
         mol = self.mol

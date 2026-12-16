@@ -186,8 +186,8 @@ Each node is a step; **green ports carry a geometry, orange ports carry results*
 
 | Action | How |
 |--------|-----|
-| Add a node | Buttons on the toolbar, **F3** (search at the cursor), or drag a wire into empty space |
-| Connect | Drag from an output port onto an input port — or drop on empty space to pick + connect a new node (Blender-style search), or select two nodes and press **J** |
+| Add a node | Buttons on the toolbar (with a node selected, the new one goes to its right and is connected, so a chain is built by pressing one button after another), **F3** (search at the cursor), or drag a wire into empty space |
+| Connect | Drag from an output port onto an input port — or drop on empty space to pick + connect a new node (Blender-style search), or select two nodes and press **V** |
 | Move | Drag a node (drags the whole selection if several are selected) |
 | Select | Click; **Ctrl+click** to multi-select; **drag a box** in empty space; **Ctrl+A** for all |
 | Navigate | **Scroll / two-finger swipe** pans (Shift = horizontal); **Ctrl+scroll / pinch** zooms; **arrow keys** pan; **+/−** zoom; **0** resets the view; middle/right-drag also pans |

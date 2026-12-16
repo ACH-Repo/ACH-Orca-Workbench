@@ -32,7 +32,7 @@ from orca_workbench.core import geomspec as geomspec_mod
 from orca_workbench.core import molom_link
 from orca_workbench.core import procs
 from orca_workbench.core import inputs as inputs_mod
-from orca_workbench.ui.shortcuts import install_tree_shift_select
+from orca_workbench.ui.shortcuts import forget_edits, install_tree_shift_select
 from orca_workbench.core import local_runner as local_runner_mod
 from orca_workbench.core import orca_parser
 from orca_workbench.core import orca_plot as orca_plot_mod
@@ -402,21 +402,23 @@ class CalculationsTab(ttk.Frame):
         mol_lbl.grid(row=0, column=0, sticky=tk.W, padx=4, pady=2)
         self.mol_combo = ttk.Combobox(editor, textvariable=self.mol_var, state="readonly")
         self.mol_combo.grid(row=0, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-        self.mol_combo.bind("<<ComboboxSelected>>", lambda e: self._on_field_change())
+        self.mol_combo.bind("<<ComboboxSelected>>",
+                            lambda e: self._on_field_change("molecule"))
         tip(mol_lbl, "The molecule this calculation is for.")
 
         rec_lbl = ttk.Label(editor, text="Recipe:")
         rec_lbl.grid(row=1, column=0, sticky=tk.W, padx=4, pady=2)
         self.recipe_combo = ttk.Combobox(editor, textvariable=self.recipe_var, state="readonly")
         self.recipe_combo.grid(row=1, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-        self.recipe_combo.bind("<<ComboboxSelected>>", lambda e: self._on_field_change())
+        self.recipe_combo.bind("<<ComboboxSelected>>",
+                               lambda e: self._on_field_change("recipe"))
         tip(rec_lbl, "The ORCA input this calculation uses, from the Recipes tab.")
 
         cat_lbl = ttk.Label(editor, text="Category dir:")
         cat_lbl.grid(row=2, column=0, sticky=tk.W, padx=4, pady=2)
         self.cat_entry = ttk.Entry(editor, textvariable=self.category_var)
         self.cat_entry.grid(row=2, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-        self.category_var.trace_add("write", lambda *_: self._on_field_change())
+        self.category_var.trace_add("write", lambda *_: self._on_field_change("category"))
         tip(cat_lbl, "A folder level below the molecule, to keep groups of calculations apart.")
 
         geom_lbl = ttk.Label(editor, text="Geometry:")
@@ -445,7 +447,7 @@ class CalculationsTab(ttk.Frame):
         self.geom_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.geom_browse = ttk.Button(filerow, text="Browse...", command=self.on_browse_geom)
         self.geom_browse.pack(side=tk.LEFT, padx=2)
-        self.geom_path_var.trace_add("write", lambda *_: self._on_field_change())
+        self.geom_path_var.trace_add("write", lambda *_: self._on_field_change("geometry"))
 
         info = ttk.LabelFrame(right, text="Resolved info")
         info.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=2, pady=2)
@@ -502,13 +504,15 @@ class CalculationsTab(ttk.Frame):
         return self._SORT_RANK.get(self._display_state(calc)[1], 9)
 
     def _on_header_click(self, col):
-        if self._sort_col == col:
-            self._sort_desc = not self._sort_desc
+        """Ascending, descending, and with the third click the project's order."""
+        if self._sort_col != col:
+            self._sort_col, self._sort_desc = col, False
+        elif not self._sort_desc:
+            self._sort_desc = True
         else:
-            self._sort_col = col
-            self._sort_desc = False
+            self._sort_col, self._sort_desc = None, False
         self._refresh_heading_arrows()
-        self._apply_sort()
+        self.refresh()      # puts the rows into the project's order, then sorts
 
     def _refresh_heading_arrows(self):
         for col, label in self._col_labels.items():
@@ -733,6 +737,8 @@ class CalculationsTab(ttk.Frame):
             self._set_info("{} calculations selected. Build / Submit / Remove act on the whole "
                            "selection; the editor edits a single row.".format(len(sel)))
             return
+        if self._selected_id != sel[0]:
+            forget_edits(self)
         self._selected_id = sel[0]
         calc = self.app.project.calc_by_id(self._selected_id)
         if calc is None:
@@ -782,7 +788,18 @@ class CalculationsTab(ttk.Frame):
             self._suppress = False
         self._set_info("")
 
-    def _on_field_change(self):
+    def _step(self, label, key=None):
+        """Everything that happens inside is one Ctrl+Z (core/undo.py)."""
+        return self.app.history.step(label, "calculations", key=key)
+
+    def _name_of(self, calcs):
+        # type: (list) -> str
+        """"'000' with 'OPT'" for one calculation, "3 calculations" for more."""
+        if len(calcs) == 1:
+            return "'{}' with '{}'".format(calcs[0].molecule_filename, calcs[0].recipe_name)
+        return "{} calculations".format(len(calcs))
+
+    def _on_field_change(self, field="geometry"):
         if self._suppress or not self._selected_id:
             return
         calc = self.app.project.calc_by_id(self._selected_id)
@@ -790,18 +807,21 @@ class CalculationsTab(ttk.Frame):
             return
         if calc.job_id:
             return  # locked; shouldn't happen (widgets disabled) but be safe
-        calc.molecule_filename = self.mol_var.get()
-        calc.recipe_name = self.recipe_var.get()
-        calc.category = self.category_var.get().strip() or "gen"
-        mode = self.geom_mode_var.get()
-        if mode == "parent" and calc.parent_id:
-            calc.geometry_source = "parent:" + calc.parent_id
-        elif mode == "file":
-            p = self.geom_path_var.get().strip()
-            calc.geometry_source = "file:" + p if p else "initial"
-        else:
-            calc.geometry_source = "initial"
-        calc.exported = False  # editing invalidates any prior build
+        with self._step("change of the {} of {}".format(
+                "starting geometry" if field == "geometry" else field, self._name_of([calc])),
+                key=("calculation", calc.id, field)):
+            calc.molecule_filename = self.mol_var.get()
+            calc.recipe_name = self.recipe_var.get()
+            calc.category = self.category_var.get().strip() or "gen"
+            mode = self.geom_mode_var.get()
+            if mode == "parent" and calc.parent_id:
+                calc.geometry_source = "parent:" + calc.parent_id
+            elif mode == "file":
+                p = self.geom_path_var.get().strip()
+                calc.geometry_source = "file:" + p if p else "initial"
+            else:
+                calc.geometry_source = "initial"
+            calc.exported = False  # editing invalidates any prior build
         self.app.mark_dirty()
         self.refresh()
         if self.tree.exists(calc.id):
@@ -961,6 +981,27 @@ class CalculationsTab(ttk.Frame):
                     lines.append(tail)
         self._set_info("\n".join(lines))
 
+    def busy(self, calc):
+        # type: (PlannedCalc) -> Optional[str]
+        """Why undo must leave `calc` alone for now."""
+        if self._pipeline_poll_id is not None and calc.id in self._pipeline_ids:
+            return "{} is part of the pipeline that is running".format(self._name_of([calc]))
+        return None
+
+    def after_undo(self, outcome):
+        """The table is drawn anew already: show the rows."""
+        if outcome.step.tab != "calculations":
+            return
+        rows = [i for i in outcome.rows if self.tree.exists(i)]
+        self._selected_id = None
+        if rows:
+            self.tree.selection_set(rows)
+            self.tree.see(rows[-1])
+            self.tree.see(rows[0])
+            self._on_select(None)       # the fields too, if these rows were selected before
+        elif not self.tree.selection():
+            self._clear_editor()
+
     def _set_info(self, text):
         self.info_text.configure(state=tk.NORMAL)
         self.info_text.delete("1.0", tk.END)
@@ -979,7 +1020,8 @@ class CalculationsTab(ttk.Frame):
         calc = PlannedCalc(id=new_calc_id(),
                            molecule_filename=self.app.project.molecules[0].filename,
                            recipe_name=self.app.recipes[0].name)
-        self.app.project.planned_calcs.append(calc)
+        with self._step("new calculation"):
+            self.app.project.planned_calcs.append(calc)
         self.app.mark_dirty()
         self.refresh()
         self.tree.selection_set(calc.id)
@@ -996,9 +1038,10 @@ class CalculationsTab(ttk.Frame):
                                   [r.name for r in self.app.recipes])
         if not recipe_name:
             return
-        for mol in self.app.project.molecules:
-            self.app.project.planned_calcs.append(
-                PlannedCalc(id=new_calc_id(), molecule_filename=mol.filename, recipe_name=recipe_name))
+        new = [PlannedCalc(id=new_calc_id(), molecule_filename=mol.filename,
+                           recipe_name=recipe_name) for mol in self.app.project.molecules]
+        with self._step("adding {}".format(self._name_of(new))):
+            self.app.project.planned_calcs.extend(new)
         self.app.mark_dirty()
         self.refresh()
 
@@ -1037,7 +1080,10 @@ class CalculationsTab(ttk.Frame):
             "polarisability / …) from an already-converged job at the same geometry.\n\n"
             "Requirement: the derived recipe must use the SAME basis set as the parent. "
             "Choose No for a normal fresh-SCF derived calc.")
-        children = [self._make_child(p, recipe_name, read_orbitals=read_orb) for p in parents]
+        with self._step("deriving") as step:
+            children = [self._make_child(p, recipe_name, read_orbitals=read_orb)
+                        for p in parents]
+            step.label = "deriving {}".format(self._name_of(children))
         self.app.mark_dirty()
         self.refresh()
         keep = [c.id for c in children if self.tree.exists(c.id)]
@@ -1085,12 +1131,14 @@ class CalculationsTab(ttk.Frame):
         if not messagebox.askyesno("Remove", msg):
             return
         remove_ids = sel_ids | {c.id for c in orphans}
-        self.app.project.planned_calcs = [c for c in self.app.project.planned_calcs
-                                          if c.id not in remove_ids]
+        with self._step("removal of {}".format(self._name_of(calcs + orphans))):
+            self.app.project.planned_calcs = [c for c in self.app.project.planned_calcs
+                                              if c.id not in remove_ids]
         self._selected_id = None
         self.app.mark_dirty()
         self.refresh()
-        self.app.set_status("Removed {} calculation(s).".format(len(remove_ids)))
+        self.app.set_status("Removed {} calculation(s). Ctrl+Z brings {} back.".format(
+            len(remove_ids), "it" if len(remove_ids) == 1 else "them"))
 
     def on_deconstruct(self):
         """Remove the selected calc(s) from the project AND delete their run
@@ -1145,8 +1193,14 @@ class CalculationsTab(ttk.Frame):
             except OSError as e:
                 self._log("DELETE FAILED {}: {}".format(c.rundir, e))
         remove_ids = sel_ids | {c.id for c in orphans}
-        self.app.project.planned_calcs = [c for c in self.app.project.planned_calcs
-                                          if c.id not in remove_ids]
+        left = [c for c in self.app.project.planned_calcs if c.id not in remove_ids]
+        if n_dirs:
+            self.app.project.planned_calcs = left
+            self.app.history.note("Deconstructed calculations cannot be brought back: their run "
+                                  "folders are deleted.")
+        else:
+            with self._step("removal of {}".format(self._name_of(remove))):
+                self.app.project.planned_calcs = left
         self._selected_id = None
         self.app.mark_dirty()
         self.refresh()
@@ -1194,14 +1248,13 @@ class CalculationsTab(ttk.Frame):
     def _paste(self):
         if not self._clipboard_ids:
             return "break"
-        made = 0
-        for pid in self._clipboard_ids:
-            parent = self.app.project.calc_by_id(pid)
-            if parent is None:
-                continue
+        parents = [c for c in (self.app.project.calc_by_id(i) for i in self._clipboard_ids)
+                   if c is not None]
+        made = len(parents)
+        with self._step("pasting of {}".format(self._name_of(parents))):
             # Placeholder recipe = parent's recipe; user then edits it to FREQ/NMR/etc.
-            self._make_child(parent, parent.recipe_name)
-            made += 1
+            for parent in parents:
+                self._make_child(parent, parent.recipe_name)
         if made:
             self.app.mark_dirty()
             self.refresh()
@@ -1501,8 +1554,16 @@ class CalculationsTab(ttk.Frame):
                 self._log("SUBMIT FAILED {}: {}".format(self._short(calc), err))
         pd.close()
         self.app.mark_dirty()
+        self._note_jobs(n_ok, "submitted")
         self.on_refresh_status()
         self.app.set_status("Submitted {}/{} job(s).".format(n_ok, len(candidates)))
+
+    def _note_jobs(self, n, what):
+        # type: (int, str) -> None
+        """Ctrl+Z cannot call jobs back. It says so once, then goes on."""
+        if n:
+            self.app.history.note("{} {} and cannot be undone.".format(
+                "1 calculation was" if n == 1 else "{} calculations were".format(n), what))
 
     def on_refresh_status(self):
         states = slurm_runtime.query_states()
@@ -1604,6 +1665,7 @@ class CalculationsTab(ttk.Frame):
             self._log("  not yet linkable (likely still PENDING — re-run later): " + show)
         if s["changed"]:
             self.app.mark_dirty()
+            self.app.history.note("The jobs found by Detect jobs stay linked.")
         self.on_refresh_status()  # re-query states now that ids are known
         note = "" if namemap is not None else (
             "\n\nsqueue wasn't available, so only jobs that have started writing "
@@ -1661,6 +1723,8 @@ class CalculationsTab(ttk.Frame):
         relinked = 0
         if s["imported"]:
             self.app.mark_dirty()
+            self.app.history.note("Imported calculations are not taken out again by undo. Remove "
+                                  "their rows instead.")
             # Combined import + detect: recover job ids in the same action.
             namemap = slurm_runtime.query_name_map()
             rs = discovery_mod.relink_project(self.app.project, name_to_jobid=namemap)
@@ -1864,6 +1928,7 @@ class CalculationsTab(ttk.Frame):
                 time.sleep(delay)        # throttle between dependency-chain submits
         pd.close()
         self.app.mark_dirty()
+        self._note_jobs(n_sub, "submitted")
         self.on_refresh_status()
         self.app.set_status(
             "Unattended: {} submitted, {} skipped, {} already done — safe to disconnect."
@@ -1973,6 +2038,7 @@ class CalculationsTab(ttk.Frame):
             self._log("QUEUED {} (local)".format(self._short(calc)))
             n += 1
         self.app.mark_dirty()
+        self._note_jobs(n, "started")
         self.refresh()
         self.app.set_status("Local run: {} job(s) queued ({} at a time).".format(n, conc))
         self._start_local_poll()
@@ -2095,6 +2161,7 @@ class CalculationsTab(ttk.Frame):
         self._log_clear()
         self._log("Pipeline started: {} calc(s) under automatic control{}.".format(
             len(ids), " (resuming {} unfinished)".format(n_resume) if n_resume else ""))
+        self._note_jobs(len(ids), "started")
         self._pipeline_tick()
 
     def _rearm_pipeline(self):
@@ -2550,10 +2617,11 @@ class CalculationsTab(ttk.Frame):
                                   ok_label="Set parent").result
         if chosen is None:
             return
-        calc.parent_id = chosen.id
-        calc.geometry_source = "parent:" + chosen.id
-        if not calc.job_id:
-            calc.exported = False   # a not-yet-run calc must rebuild from the new geom
+        with self._step("parent of {}".format(self._name_of([calc]))):
+            calc.parent_id = chosen.id
+            calc.geometry_source = "parent:" + chosen.id
+            if not calc.job_id:
+                calc.exported = False   # a not-yet-run calc must rebuild from the new geom
         self.app.mark_dirty()
         self.refresh()
         self._log("Set parent of {} -> {}".format(self._short(calc), self._short(chosen)))
@@ -2586,15 +2654,16 @@ class CalculationsTab(ttk.Frame):
         mapping = discovery_mod.match_parents_by_recipe(
             calcs, self.app.project.planned_calcs, recipe_name)
         linked = 0
-        for c in calcs:
-            pid = mapping.get(c.id)
-            if not pid:
-                continue
-            c.parent_id = pid
-            c.geometry_source = "parent:" + pid
-            if not c.job_id:
-                c.exported = False
-            linked += 1
+        with self._step("parent of {}".format(self._name_of(calcs))):
+            for c in calcs:
+                pid = mapping.get(c.id)
+                if not pid:
+                    continue
+                c.parent_id = pid
+                c.geometry_source = "parent:" + pid
+                if not c.job_id:
+                    c.exported = False
+                linked += 1
         skipped = len(calcs) - linked
         if linked:
             self.app.mark_dirty()
@@ -2608,15 +2677,16 @@ class CalculationsTab(ttk.Frame):
 
     def _clear_parent(self, calcs):
         n = 0
-        for c in calcs:
-            if not (c.parent_id or c.geometry_source.startswith("parent:")):
-                continue
-            c.parent_id = None
-            if c.geometry_source.startswith("parent:"):
-                c.geometry_source = "initial"
-            if not c.job_id:
-                c.exported = False
-            n += 1
+        with self._step("clearing the parent of {}".format(self._name_of(calcs))):
+            for c in calcs:
+                if not (c.parent_id or c.geometry_source.startswith("parent:")):
+                    continue
+                c.parent_id = None
+                if c.geometry_source.startswith("parent:"):
+                    c.geometry_source = "initial"
+                if not c.job_id:
+                    c.exported = False
+                n += 1
         if n:
             self.app.mark_dirty()
             self.refresh()
@@ -2686,7 +2756,8 @@ class CalculationsTab(ttk.Frame):
                 return
 
         def _save(spec):
-            calc.geom_spec = spec
+            with self._step("constraints of {}".format(self._name_of([calc]))):
+                calc.geom_spec = spec
             if calc.exported:
                 self.app.set_status("Geometry spec saved - re-Build '{}' to apply it to the "
                                     "input.".format(self._short(calc)))
@@ -3075,6 +3146,8 @@ class CalculationsTab(ttk.Frame):
             c.job_id = None
             c.exported = False
         self.app.mark_dirty()
+        self.app.history.note("{} set up for a restart, which cannot be undone.".format(
+            "1 calculation was" if len(go) == 1 else "{} calculations were".format(len(go))))
         built = self._build_calcs([c for c, _ in go])
         for c, p in go:
             self._log("RESTART {}: {}".format(self._short(c), "; ".join(p.lines)))

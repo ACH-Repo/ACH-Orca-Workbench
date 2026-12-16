@@ -14,6 +14,11 @@ from orca_workbench.core import species
 from orca_workbench.ui.modal import ScrollArea, make_modal
 
 
+# One line of the table is eight widgets, so a window with hundreds of them takes
+# seconds to open. The rest can still be given one common charge, or comes next.
+MOST = 60
+
+
 def _whole(text):
     # type: (str) -> Optional[int]
     """'-3', '+2', '3-' and '2+' as a number, else None."""
@@ -109,6 +114,16 @@ class ChargeDialog(tk.Toplevel):
         self.ok_button = ttk.Button(buttons, text="OK", command=self.ok)
         self.ok_button.pack(side=tk.RIGHT)
 
+        self.unlisted = entries[MOST:]
+        self.unlisted_charge = None   # type: Optional[int]
+        if self.unlisted:
+            ttk.Label(self, style="Attention.TLabel", justify=tk.LEFT, wraplength=760, text=(
+                "The table lists the first {} of {} molecules. \"Fill in\" below sets the charge "
+                "of all {}. Otherwise open this window again for the next ones.".format(
+                    MOST, len(entries), len(entries)))).pack(
+                side=tk.TOP, fill=tk.X, padx=14, pady=(0, 8))
+            entries = entries[:MOST]
+
         self.same = tk.StringVar()
         if len(entries) > 1:
             same = ttk.Frame(self)
@@ -136,6 +151,7 @@ class ChargeDialog(tk.Toplevel):
         make_modal(self, parent)
 
     def fill_all(self):
+        self.unlisted_charge = _whole(self.same.get())
         for row in self.rows:
             row.charge.set(self.same.get().strip())
 
@@ -144,7 +160,10 @@ class ChargeDialog(tk.Toplevel):
         if bad:
             bad[0].charge_entry.focus_set()
             return
-        self.result = [r.value() for r in self.rows]
+        q = self.unlisted_charge
+        self.result = [r.value() for r in self.rows] + [
+            (None, 1) if q is None else (q, species.lowest_multiplicity(e["atoms"], q))
+            for e in self.unlisted]
         self.destroy()
 
 

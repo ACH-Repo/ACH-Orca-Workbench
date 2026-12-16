@@ -30,6 +30,11 @@ from orca_workbench.ui.tooltip import tip
 
 
 NODE_W = 200
+# The palette buttons: after adding a node, select it (so that the next button adds
+# to the right of it, and a chain is built by pressing one button after another).
+# False: the node that was selected stays selected.
+SELECT_ADDED_NODE = True
+
 TITLE_H = 22
 SUMMARY_H = 20   # band under the title for the config summary (recipe / mode / …)
 PORT_H = 20
@@ -265,10 +270,11 @@ class WorkflowTab(ttk.Frame):
         self.canvas.bind("<A>", lambda e: self._align_selected("left"))
         self.canvas.bind("<D>", lambda e: self._align_selected("right"))
         # Undo/redo of graph edits (canvas-scoped; text fields keep their own Ctrl+Z).
+        # Ctrl+Z, Ctrl+Y anywhere else on this tab: App._undo_key.
         self.canvas.bind("<Control-z>", self._undo_graph)
         self.canvas.bind("<Control-Z>", self._undo_graph)
-        self.canvas.bind("<Control-y>", self._redo_graph)
-        self.canvas.bind("<Control-Y>", self._redo_graph)
+        for key in ("<Control-y>", "<Control-Y>", "<Control-Shift-z>", "<Control-Shift-Z>"):
+            self.canvas.bind(key, self._redo_graph)
         self.canvas.bind("<Double-Button-1>", self._on_double_click)
 
         cfg_outer = ttk.LabelFrame(paned, text="Node settings")
@@ -921,8 +927,15 @@ class WorkflowTab(ttk.Frame):
         self._redraw()
         self._build_config_panel()
 
+    def on_undo(self):
+        self._undo_graph()
+
+    def on_redo(self):
+        self._redo_graph()
+
     def _undo_graph(self, _event=None):
         if not self._undo_stack:
+            self.app.set_status("Nothing to undo in the node graph.")
             return "break"
         self._redo_stack.append(self.wf.to_dict())
         self._restore_graph(self._undo_stack.pop())
@@ -931,6 +944,7 @@ class WorkflowTab(ttk.Frame):
 
     def _redo_graph(self, _event=None):
         if not self._redo_stack:
+            self.app.set_status("Nothing to redo in the node graph.")
             return "break"
         self._undo_stack.append(self.wf.to_dict())
         self._restore_graph(self._redo_stack.pop())
@@ -2581,13 +2595,66 @@ class WorkflowTab(ttk.Frame):
     # --------------------------------------------------------------- actions
 
     def _add_node(self, ntype):
+        """A palette button. With one node selected the new one goes to the right of
+        it, wired up if the pins fit; otherwise it goes to the upper left."""
         with diag.timed("workflow:add_node"):
-            self._add_offset = (self._add_offset + 1) % 8
-            x = 60 + self._add_offset * 26
-            y = 60 + self._add_offset * 26
-            node = self.wf.add_node(ntype, x, y)
+            selected = self._selected_node_objs()
+            before = selected[0] if len(selected) == 1 else None
+            if before is None or self._is_annotation(before):
+                self._add_offset = (self._add_offset + 1) % 8
+                x = 60 + self._add_offset * 26
+                y = 60 + self._add_offset * 26
+                node = self.wf.add_node(ntype, x, y)
+            else:
+                node = self._add_after(before, ntype)
             self._commit()
-            self._select_only(node.id)
+            if SELECT_ADDED_NODE or before is None:
+                self._select_only(node.id)
+            else:
+                self._redraw()
+
+    def _add_after(self, before, ntype):
+        """A new node to the right of `before`, its pin level with the one it is
+        wired to. Below what is there already, if the place is taken."""
+        node = self.wf.add_node(ntype, before.x + self._node_width(before)
+                                + getattr(self, "_gap_x", 60.0), before.y)
+        label = wf_mod.NODE_TYPES[ntype]["label"]
+        pair = self._find_connectable(before.id, node.id)
+        if pair is not None:
+            self.wf.add_edge(*pair)
+            node.y += (self._port_xy(before, pair[1], is_input=False)[1]
+                       - self._port_xy(node, pair[3], is_input=True)[1])
+            self.app.set_status("Added {} and connected it.".format(label))
+        else:
+            self.app.set_status("Added {}. It is not connected: no pin of the selected node "
+                                "fits it.".format(label))
+        others = [n for n in self.wf.nodes if n is not node and not self._is_annotation(n)]
+        moved = True
+        while moved:
+            moved = False
+            x, y, w, h = self._node_rect(node)
+            for n in others:
+                nx, ny, nw, nh = self._node_rect(n)
+                if x < nx + nw and nx < x + w and y < ny + nh and ny < y + h:
+                    node.y = ny + nh + 20.0
+                    moved = True
+                    break
+        self._scroll_to(node)
+        return node
+
+    def _scroll_to(self, node):
+        """Move the view just so far that all of `node` can be seen."""
+        x, y, w, h = self._node_rect(node)
+        left, top = self._w2s(x, y)
+        right, bottom = self._w2s(x + w, y + h)
+        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if width < 50 or height < 50:
+            return                      # not on the screen yet
+        margin = 20
+        self._ox -= max(0, right + margin - width)
+        self._oy -= max(0, bottom + margin - height)
+        self._ox += max(0, margin - self._w2s(x, y)[0])
+        self._oy += max(0, margin - self._w2s(x, y)[1])
 
     def _frame_selection(self):
         """C: draw a titled Frame around the selected real nodes. The frame then
@@ -3760,7 +3827,9 @@ class WorkflowTab(ttk.Frame):
 
         manifests_rel, created = [], 0
         for mol, geoms, manifest, charge, mult in plans:
-            created += self._materialize_zpva(geoms, manifest, recipe, charge, mult, node.id, root)
+            with self.app.history.step("ZPVA calculations", "calculations", key="zpva"):
+                created += self._materialize_zpva(geoms, manifest, recipe, charge, mult,
+                                                  node.id, root)
             mrel = "ZPVA/{}/zpva_manifest.json".format(safe_path_component(mol))
             mpath = os.path.join(root, mrel)
             os.makedirs(os.path.dirname(mpath), exist_ok=True)
@@ -3877,6 +3946,11 @@ class WorkflowTab(ttk.Frame):
             return False
 
     def _expand(self, verb, source_ids=None, only_nodes=None):
+        # One Ctrl+Z on the Calculations tab takes out all that was generated.
+        with self.app.history.step("calculations from the workflow", "calculations"):
+            return self._expand_now(verb, source_ids, only_nodes)
+
+    def _expand_now(self, verb, source_ids=None, only_nodes=None):
         """Validate + expand the graph into PlannedCalcs, asking the user to
         confirm. Reuses existing calcs for the same (graph node, molecule) so a
         re-run continues rather than duplicating. If `source_ids` is given, only

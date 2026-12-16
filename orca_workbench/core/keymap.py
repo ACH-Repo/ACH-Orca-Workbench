@@ -164,7 +164,7 @@ def sequence_variants(seq):
     '<Control-Shift-m>', only fires if we ALSO bind '<Control-Shift-M>'. We therefore
     add the upper-case variant *only* when the sequence contains Shift.
 
-    Crucially we do NOT add the upper-case variant to a non-Shift modified key: binding
+    Crucially we do NOT add the plain upper-case variant to a non-Shift modified key: binding
     '<Control-S>' alongside '<Control-s>' would ALSO capture Ctrl+Shift+S, stealing it
     from a distinct Shift shortcut (Save vs. Save-As, New vs. Add-by-name). A bare
     letter (no modifiers, e.g. a plot 'f' key) still binds both cases so it survives
@@ -180,7 +180,9 @@ def sequence_variants(seq):
             lo = "<" + "-".join(mods + [key.lower()]) + ">"
             if any(m.lower() == "shift" for m in mods):
                 return [lo, "<" + "-".join(mods + [key.upper()]) + ">"]
-            return [lo]
+            # With Caps Lock on, Ctrl+S arrives as an upper-case S as well. "Lock"
+            # tells the two apart, so this does not catch Ctrl+Shift+S.
+            return [lo, "<" + "-".join(mods + ["Lock", key.upper()]) + ">"]
         return ["<KeyPress-{}>".format(key.lower()), "<KeyPress-{}>".format(key.upper())]
     return [seq]
 
@@ -198,6 +200,8 @@ def _register_defaults():
         ("app.save_as",      APP,  "Save project as",          "<Control-Shift-S>"),
         ("app.add_by_name",  APP,  "Add molecule by name",     "<Control-Shift-N>"),
         ("app.import_files", APP,  "Import structure files",   "<Control-Shift-O>"),
+        ("app.undo",         APP,  "Undo",                     "<Control-z>"),
+        ("app.redo",         APP,  "Redo (also Ctrl+Shift+Z)", "<Control-y>"),
         ("app.refresh",      APP,  "Refresh / status (F5)",    "<F5>"),
         # Fires the tab's launch action: Run locally on a PC, Submit on the
         # cluster. Bound on the calc table (not app-wide), so typing Ctrl+Enter

@@ -122,6 +122,10 @@ class Tooltip(object):
         widget.bind("<ButtonPress>", self._hide, add="+")
         widget.bind("<Destroy>", self._hide, add="+")
 
+    def _text(self):
+        # type: () -> str
+        return self.text
+
     def _schedule(self, _event=None):
         if not _ENABLED:
             return
@@ -168,7 +172,7 @@ class Tooltip(object):
 
     def _show(self):
         self._after_id = None
-        if self._tip is not None or not _ENABLED:
+        if self._tip is not None or not _ENABLED or not self._text():
             return
         try:
             x, y = self.widget.winfo_pointerxy()
@@ -180,7 +184,7 @@ class Tooltip(object):
         tip.wm_overrideredirect(True)
         font = tkfont.Font(
             tip, family=tkfont.nametofont("TkDefaultFont").actual("family"), size=FONT_SIZE)
-        tk.Label(tip, text=self.text, justify=tk.LEFT, background=_BG, foreground=_FG,
+        tk.Label(tip, text=self._text(), justify=tk.LEFT, background=_BG, foreground=_FG,
                  relief=tk.SOLID, borderwidth=1, highlightthickness=0,
                  wraplength=font.measure("0") * 48, padx=7, pady=4, font=font).pack()
         tip.update_idletasks()
@@ -205,6 +209,62 @@ class Tooltip(object):
                 tip.destroy()
             except tk.TclError:
                 pass
+
+
+class TabTooltip(Tooltip):
+    """The tips of a notebook's tabs. The tabs are no widgets, so this looks at
+    which one the pointer is on."""
+
+    def __init__(self, notebook, texts, delay=450):
+        super(TabTooltip, self).__init__(notebook, "", delay)
+        self._texts = texts         # label on the tab -> text
+        self._on = -1               # the tab the pointer is on
+
+    def _moved(self, event):
+        i = self._tab_at(event.x, event.y)
+        if i != self._on:
+            self._on = i
+            self._hide()
+            if i >= 0:
+                self._schedule()
+        elif self._after_id is not None:
+            self._schedule()
+
+    def _tab_at(self, x, y):
+        # type: (int, int) -> int
+        """Number of the tab at (x, y) of the notebook, or -1."""
+        try:
+            return int(self.widget.index("@{},{}".format(x, y)))
+        except (tk.TclError, ValueError):
+            return -1
+
+    def _text(self):
+        x, y = self.widget.winfo_pointerxy()
+        i = self._tab_at(x - self.widget.winfo_rootx(), y - self.widget.winfo_rooty())
+        if i < 0:
+            return ""
+        return self._texts.get(str(self.widget.tab(i, "text")).strip(), "")
+
+    def _thing_at(self, x, y):
+        w = self.widget
+        left, top = w.winfo_rootx(), w.winfo_rooty()
+        x, y = x - left, y - top
+        i = self._tab_at(x, y)
+        # The notebook does not say where a tab ends: look for it.
+        edges = []
+        for dx, dy in ((-1, 0), (0, -1), (1, 0), (0, 1)):
+            px, py = x, y
+            while self._tab_at(px + dx, py + dy) == i and \
+                    0 <= px <= w.winfo_width() and 0 <= py <= w.winfo_height():
+                px, py = px + dx, py + dy
+            edges.append(px if dx else py)
+        return (left + edges[0], top + edges[1], left + edges[2], top + edges[3]), None
+
+
+def tip_tabs(notebook, texts):
+    # type: (tk.Widget, dict) -> TabTooltip
+    """Show texts[label] when the pointer rests on the tab with that label."""
+    return TabTooltip(notebook, texts)
 
 
 def tip(widget, text):

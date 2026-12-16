@@ -552,16 +552,19 @@ def _atomic_number_to_symbol(z):
 
 
 def write_xyz(path, atoms, metadata=None):
-    # type: (str, List[Atom], Optional[dict]) -> None
-    """Write atoms to an .xyz file. Metadata (if given) goes in the comment line as JSON."""
+    # type: (str, List[Atom], Optional[dict]) -> bytes
+    """Write atoms to an .xyz file. Metadata (if given) goes in the comment line as
+    JSON. Returns what was written."""
     comment = json.dumps(metadata) if metadata else ""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("{}\n".format(len(atoms)))
-        f.write("{}\n".format(comment))
-        for symbol, x, y, z in atoms:
-            clean = "".join(ch for ch in symbol if ch.isalpha())
-            f.write("{:<2} {:10.5f} {:10.5f} {:10.5f}\n".format(clean, x, y, z))
+    lines = [str(len(atoms)), comment]
+    for symbol, x, y, z in atoms:
+        clean = "".join(ch for ch in symbol if ch.isalpha())
+        lines.append("{:<2} {:10.5f} {:10.5f} {:10.5f}".format(clean, x, y, z))
+    data = "".join(ln + os.linesep for ln in lines).encode("utf-8")
+    with open(path, "wb") as f:
+        f.write(data)
+    return data
 
 
 def read_xyz(path):

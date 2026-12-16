@@ -20,7 +20,9 @@ from orca_workbench.core import coords as coords_mod
 from orca_workbench.core import geometry_edit
 from orca_workbench.core import molom_link
 from orca_workbench.core import roundtrip as roundtrip_mod
+from orca_workbench.core import undo as undo_mod
 from orca_workbench.ui import starting as starting_mod
+from orca_workbench.ui.notice import NoticeLine
 
 POLL_MS = 600
 # Some programs are started through a launcher that ends at once. Then the end
@@ -28,15 +30,11 @@ POLL_MS = 600
 # is closed. (MoloM's launcher stays until MoloM is closed.)
 LAUNCHER_SECONDS = 5.0
 
-# Fixed colours on purpose, like the app's other signal colours: they mean the
-# same in every skin, and each pair is readable on its own.
-_COLOURS = {"open": ("#dbeafe", "#12304f"), "good": ("#dcf5dd", "#12401a"),
-            "look": ("#ffe3b3", "#4a2f00")}
-
 
 class Trip(object):
-    def __init__(self, mol, path, child, editor, edit, project):
+    def __init__(self, mol, path, child, editor, edit, project, why_drawn=""):
         self.mol = mol
+        self.why_drawn = why_drawn      # e.g. that the SMILES gave no coordinates
         self.path = path
         self.child = child
         self.editor = editor            # its name, e.g. "MoloM"
@@ -48,28 +46,24 @@ class Trip(object):
         self.open = True                # still watching the file
         self.detached = False           # the launcher ended, the program may not have
         self.outcome = None             # type: Optional[geometry_edit.Outcome]
+        self.went_back = False          # the last save was undone here
+        # What the file held before the editor's next save, for Ctrl+Z.
+        self.content = undo_mod.read_bytes(path)
         # What the file's comment line held besides our own entries, such as the
         # comment it was imported with. MoloM does not write it back.
         self.file_info = {k: v for k, v in edit.file_said.items()
                           if k not in coords_mod.XYZ_KEYS}
 
 
-class TripLine(tk.Frame):
+class TripLine(NoticeLine):
     """One line of the strip."""
 
     def __init__(self, parent, trips, trip):
-        super().__init__(parent, borderwidth=1, relief=tk.SOLID)
+        super().__init__(parent)
         self._trips, self.trip = trips, trip
-        self.text = tk.StringVar()
-        self._buttons = tk.Frame(self)
-        self._buttons.pack(side=tk.RIGHT, padx=4, pady=3)
-        self._label = tk.Label(self, textvariable=self.text, justify=tk.LEFT, anchor=tk.W)
-        self._label.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8, pady=3)
-        self.bind("<Configure>", lambda e: self._label.configure(
-            wraplength=max(200, e.width - self._buttons.winfo_reqwidth() - 40)))
-        self.charge_button = ttk.Button(self._buttons, text="Set charge...",
-                                        command=lambda: trips.ask_charge(trip))
-        self.close_button = ttk.Button(self._buttons, text="Close",
+        self.charge_button = ttk.Button(self.buttons, text="Set charge...",
+                                        command=lambda: trips.tab.ask_charge(trip.mol))
+        self.close_button = ttk.Button(self.buttons, text="Close",
                                        command=lambda: trips.dismiss(trip))
         self.close_button.pack(side=tk.RIGHT)
         self.update_text()
@@ -77,7 +71,11 @@ class TripLine(tk.Frame):
     def update_text(self):
         trip, name = self.trip, self.trip.mol.filename
         out = trip.outcome
-        if out is None:
+        if trip.went_back:
+            kind = "open"
+            text = "'{}' is back to its earlier geometry. {} still shows the newer one; saving " \
+                   "there brings it back.".format(name, trip.editor)
+        elif out is None:
             kind = "open"
             how = "Press Ctrl+S there" if trip.editor == "MoloM" else \
                 "Save there over the same file"
@@ -86,26 +84,23 @@ class TripLine(tk.Frame):
             if trip.edit.drawn:
                 text = "'{}' has no geometry yet. Draw it in {}. {}, and it appears here by " \
                        "itself.".format(name, trip.editor, how)
-                if trip.editor == "MoloM":
-                    text += " (MoloM first says that the file has no atoms. Press OK.)"
+                if trip.why_drawn:
+                    text += " (" + trip.why_drawn + ")"
         else:
             kind = "look" if out.attention else ("good" if out.changed else "open")
             text = "'{}': {}".format(name, out.text)
         self.text.set(text)
-        bg, fg = _COLOURS[kind]
-        for w in (self, self._buttons):
-            w.configure(background=bg)
-        self._label.configure(background=bg, foreground=fg)
-        if out is not None and out.needs_charge:
+        self.paint(kind)
+        if out is not None and out.needs_charge and not trip.went_back:
             self.charge_button.pack(side=tk.RIGHT, padx=(0, 4), after=self.close_button)
         else:
             self.charge_button.pack_forget()
 
     def flash(self):
         """The molecule was opened again although it is open already."""
-        bg = self._label.cget("background")
-        self._label.configure(background="#ffffff")
-        self.after(180, lambda: self.winfo_exists() and self._label.configure(background=bg))
+        bg = self.label.cget("background")
+        self.label.configure(background="#ffffff")
+        self.after(180, lambda: self.winfo_exists() and self.label.configure(background=bg))
 
 
 class Trips(object):
@@ -119,8 +114,8 @@ class Trips(object):
 
     # ------------------------------------------------------------ starting
 
-    def begin(self, mol, path, program):
-        # type: (object, str, str) -> Trip
+    def begin(self, mol, path, program, why_drawn=""):
+        # type: (object, str, str, str) -> Trip
         """Open `path` in `program` for editing. Raises if it cannot be launched."""
         path = os.path.abspath(path)
         for old in list(self.trips):
@@ -143,7 +138,7 @@ class Trips(object):
         editor = roundtrip_mod.friendly_name(program)
         edit = geometry_edit.GeometryEdit(mol, atoms, comment,
                                           calcs=self.app.project.planned_calcs, editor=editor)
-        trip = Trip(mol, path, child, editor, edit, self.app.project)
+        trip = Trip(mol, path, child, editor, edit, self.app.project, why_drawn)
         self.trips.append(trip)
         self._lines[trip] = TripLine(self.strip, self, trip)
         self._show(trip)
@@ -180,6 +175,25 @@ class Trips(object):
             if os.path.normcase(os.path.abspath(t.path)) == \
                     os.path.normcase(os.path.abspath(path)):
                 t.watch.mark_known()
+                t.content = undo_mod.read_bytes(t.path)
+
+    def went_back(self, mol):
+        # type: (object) -> None
+        """Ctrl+Z or Ctrl+Y changed `mol`, and perhaps its file. An editor that is
+        still open shows another geometry than the record now."""
+        for trip in list(self.trips):
+            if trip.mol is not mol:
+                continue
+            if not trip.open:
+                self.close(trip)        # its line speaks of a state that is gone
+                continue
+            now = undo_mod.read_bytes(trip.path)
+            if now != trip.content:
+                found = coords_mod.read_complete_xyz(trip.path)
+                trip.edit.went_back(found[0] if found else [])
+                trip.went_back = True
+                self._lines[trip].update_text()
+            self.wrote(trip.path)
 
     def flash(self, mol):
         t = self.of(mol)
@@ -218,14 +232,19 @@ class Trips(object):
             self._ended(trip)
 
     def _take(self, trip, atoms, comment):
-        trip.outcome = trip.edit.take(atoms, comment)
-        trip.saves += 1
-        if trip.outcome.changed:
-            mol = trip.mol
-            if atoms and not mol.xyz_path:
-                mol.xyz_path = os.path.relpath(
-                    trip.path, self.app.project.root()).replace("\\", "/")
-            self.tab.geometry_changed(mol, trip.file_info)
+        mol = trip.mol
+        with self.app.history.step("new geometry of '{}' from {}".format(
+                mol.filename, trip.editor), "molecules"):
+            self.app.history.file(trip.path, before=trip.content)
+            trip.outcome = trip.edit.take(atoms, comment)
+            trip.saves += 1
+            trip.went_back = False
+            if trip.outcome.changed:
+                if atoms and not mol.xyz_path:
+                    mol.xyz_path = os.path.relpath(
+                        trip.path, self.app.project.root()).replace("\\", "/")
+                self.tab.geometry_changed(mol, trip.file_info)
+        trip.content = undo_mod.read_bytes(trip.path)
         self._lines[trip].update_text()
         self._show(trip)
         self.app.set_status("'{}': {}".format(trip.mol.filename, trip.outcome.text))
@@ -243,15 +262,21 @@ class Trips(object):
             self.app.set_status("{} was closed without a new geometry for '{}'.".format(
                 trip.editor, name))
 
-    def ask_charge(self, trip):
-        if self.tab.ask_charge(trip.mol):
+    def charge_given(self, mol):
+        # type: (object) -> None
+        """The charge of `mol` was entered, wherever that was: its line no longer
+        asks for it."""
+        if mol.charge_unknown:
+            return                      # only the multiplicity, so far
+        for trip in self.trips:
             out = trip.outcome
-            out.needs_charge = False
-            out.attention = bool(trip.mol.outdated_smiles)
-            out.text = "Charge {}, multiplicity {}.{}".format(
-                trip.mol.charge, trip.mol.multiplicity,
-                " New SMILES: {}.".format(trip.mol.smiles) if trip.mol.smiles else "")
-            self._lines[trip].update_text()
+            if trip.mol is mol and out is not None and out.needs_charge:
+                out.needs_charge = False
+                out.attention = bool(mol.outdated_smiles)
+                out.text = "Charge {}, multiplicity {}.{}".format(
+                    mol.charge, mol.multiplicity,
+                    " New SMILES: {}.".format(mol.smiles) if mol.smiles else "")
+                self._lines[trip].update_text()
 
     # ------------------------------------------------------------ closing
 
@@ -277,7 +302,7 @@ class Trips(object):
         line = self._lines.pop(trip, None)
         if line is not None:
             line.destroy()
-        if trip.edit.drawn and not trip.saves and not trip.mol.xyz_path:
+        if trip.edit.drawn and not trip.mol.xyz_path:
             self._drop_empty_file(trip.path)
         self._arrange()
 

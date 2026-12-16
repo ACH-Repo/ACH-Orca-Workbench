@@ -29,7 +29,7 @@ from orca_workbench.core import slurm_runtime as _slurm_runtime
 # Top-level project members packed by default, in this order. Only those that
 # exist under the project root are included; the project file's basename is
 # added separately (it may be named anything: <name>.orcast, or a legacy .json).
-DEFAULT_MEMBER_DIRS = ["calcs", "XYZ_INI", "TRANSFORM", "ZPVA", "FIGS_EXPORT"]
+DEFAULT_MEMBER_DIRS = ["calcs", "XYZ_INI", "TRANSFORM", "ZPVA", "FIGS_EXPORT", "recipes"]
 
 # Archive formats the Python standard library can write directly (no external
 # tool needed) -> the tarfile mode / "zip" sentinel.
