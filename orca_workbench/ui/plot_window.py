@@ -123,15 +123,13 @@ class LivePlotWindow(tk.Toplevel):
                            command=self._view_optimized_geometry)
             b.pack(side=tk.TOP, anchor=tk.E)
             from orca_workbench.ui.tooltip import tip
-            tip(b, "Open the converged geometry (<mol>.xyz) in your external 3D viewer. "
-                   "Appears for optimisation jobs; it exists once the job has finished.")
+            tip(b, "Open the optimised geometry in the 3D viewer, once the job has finished.")
         if self.trj_path:
             b = ttk.Button(right, text="Trajectory (movie)...",
                            command=self._view_trajectory)
             b.pack(side=tk.TOP, anchor=tk.E, pady=(2, 0))
             from orca_workbench.ui.tooltip import tip
-            tip(b, "Open the whole optimisation as a multi-frame .xyz movie in the "
-                   "trajectory viewer (PyMOL / molden / Avogadro).")
+            tip(b, "Play the optimisation as a movie in the trajectory viewer.")
 
         self.fig = Figure(figsize=(7.2, 5.4), dpi=100)
         try:

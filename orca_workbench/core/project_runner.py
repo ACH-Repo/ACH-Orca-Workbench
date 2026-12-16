@@ -167,6 +167,7 @@ class ProjectRunner(object):
         defaults, provenance) — reuses the exact GUI builders. `xyz_ref`, if given,
         makes the geometry an external `* xyzfile` reference (for a submit chain);
         otherwise the geometry is embedded."""
+        mol.require_charge()
         if xyz_ref:
             inp = inputs_mod.render_inp_xyzfile(recipe, xyz_ref, mol.charge, mol.multiplicity)
         else:
@@ -254,11 +255,8 @@ class ProjectRunner(object):
             rel = "XYZ_INI/{}.xyz".format(inputs_mod.safe_path_component(m.filename))
             abs_path = self._abs(rel)
             os.makedirs(os.path.dirname(abs_path), exist_ok=True)
-            meta = {"name": m.name, "smiles": m.smiles, "charge": m.charge,
-                    "multiplicity": m.multiplicity, "method": method, "comment": m.comment}
-            if m.gen_smiles:
-                meta["gen_smiles"] = m.gen_smiles
-            coords_mod.write_xyz(abs_path, atoms, meta)
+            m.method = method
+            coords_mod.write_xyz(abs_path, atoms, m.xyz_metadata())
             m.xyz_path, m.generated, m.gen_status, m.gen_error = rel, True, "ok", None
             self.log("generated geometry for {} ({})".format(m.filename, method))
             gen += 1

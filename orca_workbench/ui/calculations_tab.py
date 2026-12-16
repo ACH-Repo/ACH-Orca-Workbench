@@ -42,6 +42,7 @@ from orca_workbench.core import slurm as slurm_mod
 from orca_workbench.core import slurm_runtime
 from orca_workbench.core import workflow as wf_mod
 from orca_workbench.core.project import Molecule, PlannedCalc, new_calc_id
+from orca_workbench.ui import extprog as extprog_mod
 from orca_workbench.ui.modal import make_modal
 from orca_workbench.ui.plot_window import LivePlotWindow
 from orca_workbench.ui.progress import ProgressDialog
@@ -223,10 +224,8 @@ class CalculationsTab(ttk.Frame):
                                   bg="#c0392b", activebackground="#a93226",
                                   fg="white", activeforeground="white")
         b_deconstruct.pack(side=tk.LEFT, padx=2)
-        tip(b_deconstruct, "DANGER: remove the selected calc(s) AND erase their run directories "
-                           "from disk (.inp/.slurm/.out and all results). Unlike Remove — which "
-                           "only drops them from the project and leaves the files — this is "
-                           "permanent and cannot be undone. Refuses calcs with a running job.")
+        tip(b_deconstruct, "Remove the selected calculations AND delete their run folders from "
+                           "disk. This cannot be undone.")
         ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8, pady=2)
         b_build = tk.Button(bar, text="Build", command=self.on_build,
                             font=("TkDefaultFont", 10, "bold"))
@@ -255,14 +254,11 @@ class CalculationsTab(ttk.Frame):
                                  font=("TkDefaultFont", 10, "bold"),
                                  bg="#e0a35a", activebackground="#e8b673", fg="#222222")
             b_submit.grid(row=0, column=6, padx=(6, 0))
-            tip(b_submit, "Run the built calc(s) with a local ORCA install, in a serial queue "
-                          "(one at a time by default). Each job's output streams to its run dir, "
-                          "so the live plot and reports work just like on the cluster. Shown "
-                          "because sbatch isn't available here.")
-            tip(b_stop, "Cancel the local run: stop the current job and clear the queue.")
-            tip(sp, "How many ORCA jobs to run simultaneously. Keep this at 1 on a few-core "
-                    "laptop — each job already uses its recipe's %pal nprocs cores, and running "
-                    "several multi-core jobs at once just thrashes.")
+            tip(b_submit, "Run the built calculations with ORCA on this computer, one after "
+                          "another.")
+            tip(b_stop, "Stop the running job and empty the queue.")
+            tip(sp, "How many ORCA jobs run at the same time. Keep 1 unless the computer has "
+                    "cores to spare.")
         else:
             b_unatt = tk.Button(top, text=">> Unattended", command=self.on_submit_unattended,
                                 bg="#cdebc5", activebackground="#bfe2b6")
@@ -271,27 +267,18 @@ class CalculationsTab(ttk.Frame):
                                  font=("TkDefaultFont", 10, "bold"),
                                  bg="#e0a35a", activebackground="#e8b673", fg="#222222")
             b_submit.grid(row=0, column=4, padx=(6, 0))
-            tip(b_submit, "sbatch the selected built calcs (or all built-and-unsubmitted). "
-                          "Cluster login node only. Warns before submitting a derived calc whose "
-                          "parent hasn't finished. Shows a progress bar.")
-            tip(b_unatt, "Submit the selected calcs (or all unfinished) as a SLURM dependency "
-                         "chain — each derived calc is held until its parent geometry job "
-                         "finishes, so you can queue a whole OPT->NMR set at once and then close "
-                         "the app and MobaXterm. Same engine as the Workflow tab's Submit "
-                         "unattended; needs no Workflow graph.")
+            tip(b_submit, "Send the selected calculations to SLURM, or all built ones if none "
+                          "is selected.")
+            tip(b_unatt, "Submit OPT and follow-ups at once; each follow-up waits for its "
+                         "parent. You can then close the app.")
         # Second row of the right-hand cluster: Status report under Detect jobs,
         # both stretched to one width.
         b_report = ttk.Button(top, text="Status report...", command=self.on_status_report)
         b_report.grid(row=1, column=1, sticky="ew", padx=2, pady=(2, 0))
-        tip(b_report, "A text report on every calculation: one line each with its state "
-                      "here and in SLURM (sacct), and, for each submitted calc that has not "
-                      "finished, what its .out, .err and run folder hold - how far it got, "
-                      "zero bytes, error lines, the last scan step and geometry a restart "
-                      "could start from. Read-only; Save as... or Copy to send it on.")
-        tip(b_detect, "Reconnect calcs that were submitted outside the app (e.g. via "
-                      "submit_all.sh): recover each job's SLURM id from its output files "
-                      "and from squeue, so status and result-harvest work again. Safe to "
-                      "run repeatedly.")
+        tip(b_report, "Write a text report on all calculations: their state, and what went "
+                      "wrong in those that failed.")
+        tip(b_detect, "Find the SLURM job numbers of calculations that were submitted outside "
+                      "the app.")
 
         # Interrupt (cluster only; local mode already has its own Stop button). A
         # two-stage cancel that appears once calcs have been submitted and floats in
@@ -301,29 +288,21 @@ class CalculationsTab(ttk.Frame):
             self._btn_interrupt = tk.Button(bar, text="Interrupt", command=self.on_interrupt,
                                             font=("TkDefaultFont", 10, "bold"))
             tip(self._btn_interrupt,
-                "Stop running/queued calculations — e.g. if you spotted a setup mistake. "
-                "First press refreshes status; if jobs are still active the button turns "
-                "red, and a second press cancels them (scancel) after a confirmation. "
-                "Only appears once calcs have been submitted.")
+                "Cancel the running and queued jobs. The first click looks which ones there "
+                "are, the second cancels them.")
             self._update_interrupt_button()
 
-        tip(b_all, "Bulk: pick one recipe and queue a root calculation for every molecule. The "
-                   "usual starting point — most projects begin by OPT-ing the whole set.")
-        tip(b_add, "Add a single root calculation; choose molecule + recipe on the right.")
-        tip(b_derive, "Create follow-up calc(s) from the selected finished one(s) — the OPT → "
-                      "FREQ / NMR / SP step. Children go in sibling folders and inherit the "
-                      "parent's OPTIMISED geometry. Works on a multi-selection (batch). "
-                      "Shortcut: select rows, Ctrl+C, Ctrl+V.")
-        tip(b_remove, "Remove the selected calculation(s). Blocks removing a running job; warns "
-                      "if a calc has derived children. Shortcut: Delete.")
-        tip(b_build, "Write .inp + .slurm for the selected calcs (or all buildable if none "
-                     "selected). Skips active jobs and derived calcs whose parent isn't ready. "
-                     "Shows a progress bar for large batches.")
-        tip(b_submit, "sbatch the selected built calcs (or all built-and-unsubmitted). Cluster "
-                      "login node only. Warns before submitting a derived calc whose parent "
-                      "hasn't finished. Shows a progress bar.")
-        tip(b_status, "Query squeue for job states (finished jobs are checked against their .out "
-                      "for normal termination). Keyboard: F5 anywhere in the app.")
+        tip(b_all, "Add one calculation with the same recipe for every molecule.")
+        tip(b_add, "Add one calculation. Choose its molecule and recipe on the right.")
+        tip(b_derive, "Add a follow-up, e.g. a FREQ, that starts from the optimised geometry "
+                      "of the selected calculations (Ctrl+C, Ctrl+V).")
+        tip(b_remove, "Remove the selected calculations from the project (Delete). Their files "
+                      "stay on disk.")
+        tip(b_build, "Write the ORCA input and the job script of the selected calculations, or "
+                     "of all if none is selected.")
+        tip(b_submit, "Send the selected calculations to SLURM, or all built ones if none is "
+                      "selected.")
+        tip(b_status, "Ask SLURM for the state of the jobs (F5).")
 
         # Secondary row: less-frequent options.
         bar2 = ttk.Frame(top)
@@ -332,17 +311,13 @@ class CalculationsTab(ttk.Frame):
         b_open.pack(side=tk.LEFT, padx=2)
         b_import = ttk.Button(bar2, text="Import calcs...", command=self.on_import_calcs)
         b_import.pack(side=tk.LEFT, padx=2)
-        tip(b_import, "Pick a directory of existing ORCA .inp files (with whatever .out/.engrad "
-                      "sit beside them) and bring them in as molecules + calculations — for "
-                      "monitoring and result extraction. A recipe is reconstructed from each "
-                      ".inp so the report tab's extractors fire. Skips .inp already in the project.")
+        tip(b_import, "Take over calculations from a folder with ORCA inputs and outputs.")
         self.write_submit_var = tk.BooleanVar(value=True)
         cb = ttk.Checkbutton(bar2, text="write submit_all.sh on Build", variable=self.write_submit_var)
         cb.pack(side=tk.LEFT, padx=12)
-        tip(b_open, "Open the project root in the OS file manager (on the gateway, a Linux file "
-                    "manager over X if one is installed).")
-        tip(cb, "Also write submit_all.sh at the project root on Build — a bash fallback that "
-                "sbatches every built .slurm. Handy for submitting from a terminal instead.")
+        tip(b_open, "Open the project folder in the file manager.")
+        tip(cb, "Also write submit_all.sh, a script that submits every built calculation from "
+                "a terminal.")
 
         # Main split: tree | editor
         paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
@@ -397,14 +372,8 @@ class CalculationsTab(ttk.Frame):
         self.tree.bind("<Button-3>", self._on_right_click)
         self.tree.bind("<Enter>", lambda e: self.tree.focus_set(), add="+")
         tip(self.tree,
-            "Every calculation and its lifecycle. Row colors: yellow = planned/needs attention, "
-            "grey = waiting for parent, white = built, blue = queued/running, green = done, "
-            "red = error.\n\n"
-            "Double-click a submitted row to watch live SCF/geometry progress.\n"
-            "Right-click a finished FREQ to plot its IR spectrum, or finished NMR calc(s) "
-            "to plot a simulated NMR spectrum.\n"
-            "Ctrl+C / Ctrl+V: copy calcs and paste them as derived children.\n"
-            "Delete removes; Ctrl+A selects all.")
+            "Double-click shows the progress of a calculation, right-click its plots and "
+            "results. More: Help > Tables and keys.")
 
         right = ttk.Frame(paned)
         paned.add(right, weight=2)
@@ -434,23 +403,21 @@ class CalculationsTab(ttk.Frame):
         self.mol_combo = ttk.Combobox(editor, textvariable=self.mol_var, state="readonly")
         self.mol_combo.grid(row=0, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
         self.mol_combo.bind("<<ComboboxSelected>>", lambda e: self._on_field_change())
-        tip(mol_lbl, "Which molecule this calculation runs on.")
+        tip(mol_lbl, "The molecule this calculation is for.")
 
         rec_lbl = ttk.Label(editor, text="Recipe:")
         rec_lbl.grid(row=1, column=0, sticky=tk.W, padx=4, pady=2)
         self.recipe_combo = ttk.Combobox(editor, textvariable=self.recipe_var, state="readonly")
         self.recipe_combo.grid(row=1, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
         self.recipe_combo.bind("<<ComboboxSelected>>", lambda e: self._on_field_change())
-        tip(rec_lbl, "Method + basis + variant. For a derived calc, change this to the follow-up "
-                     "type (e.g. a FREQ or NMR recipe).")
+        tip(rec_lbl, "The ORCA input this calculation uses, from the Recipes tab.")
 
         cat_lbl = ttk.Label(editor, text="Category dir:")
         cat_lbl.grid(row=2, column=0, sticky=tk.W, padx=4, pady=2)
         self.cat_entry = ttk.Entry(editor, textvariable=self.category_var)
         self.cat_entry.grid(row=2, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
         self.category_var.trace_add("write", lambda *_: self._on_field_change())
-        tip(cat_lbl, "First directory level under calcs/<mol>/. Derived calcs inherit the "
-                     "parent's category so they land as siblings.")
+        tip(cat_lbl, "A folder level below the molecule, to keep groups of calculations apart.")
 
         geom_lbl = ttk.Label(editor, text="Geometry:")
         geom_lbl.grid(row=3, column=0, sticky=tk.NW, padx=4, pady=2)
@@ -467,12 +434,10 @@ class CalculationsTab(ttk.Frame):
         self.rb_init.pack(anchor=tk.W)
         self.rb_parent.pack(anchor=tk.W)
         self.rb_file.pack(anchor=tk.W)
-        tip(self.rb_init, "Use the molecule's own generated/imported XYZ. The starting point for "
-                          "root calcs like OPT.")
-        tip(self.rb_parent, "Use the optimised geometry produced by the parent calc. Set "
-                            "automatically when you Derive; the parent must finish before this "
-                            "can be built.")
-        tip(self.rb_file, "Use a specific .xyz/.inp file (path relative to the project root).")
+        tip(self.rb_init, "Start from the molecule's own coordinates.")
+        tip(self.rb_parent, "Start from the optimised geometry of the parent calculation, once "
+                            "that has finished.")
+        tip(self.rb_file, "Start from a file of your own (.xyz or .inp).")
 
         filerow = ttk.Frame(editor)
         filerow.grid(row=4, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
@@ -851,6 +816,8 @@ class CalculationsTab(ttk.Frame):
             return False, "molecule missing"
         if recipe is None:
             return False, "recipe missing"
+        if mol.charge_unknown:
+            return False, "charge not set (Molecules tab)"
         src = calc.geometry_source
         if src == "initial":
             if not mol.generated or not mol.xyz_path:
@@ -953,7 +920,8 @@ class CalculationsTab(ttk.Frame):
         if mol is None:
             lines.append("Molecule not found: " + calc.molecule_filename)
         else:
-            lines.append("Molecule: {} (q={}, mult={})".format(mol.name, mol.charge, mol.multiplicity))
+            lines.append("Molecule: {} (q={}, mult={})".format(
+                mol.name, "not set" if mol.charge_unknown else mol.charge, mol.multiplicity))
         if recipe is None:
             lines.append("Recipe not found: " + calc.recipe_name)
         else:
@@ -1315,6 +1283,7 @@ class CalculationsTab(ttk.Frame):
         return n_ok
 
     def _build_one(self, calc, mol, recipe, slurm_template, xyz_ref=None, preamble=""):
+        mol.require_charge()
         root = self.app.project.root()
         target_dir_rel = self._target_dir(calc, mol, recipe)  # sanitised components
         target_dir_abs = os.path.join(root, target_dir_rel)
@@ -1890,9 +1859,9 @@ class CalculationsTab(ttk.Frame):
                     self._short(calc), jobid, "   [{}]".format(dep) if dep else ""))
             else:
                 self._log("SUBMIT FAILED {}: {}".format(self._short(calc), err))
+                n_skip += 1
             if delay:
                 time.sleep(delay)        # throttle between dependency-chain submits
-                n_skip += 1
         pd.close()
         self.app.mark_dirty()
         self.on_refresh_status()

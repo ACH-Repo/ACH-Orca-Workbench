@@ -38,6 +38,13 @@ from typing import Optional
 #: they are pinned against each other by a test on the MoloM side.
 GEOMSPEC_ENV = "MOLOM_GEOMSPEC_FILE"
 
+#: The variable that turns MoloM's Ctrl+S into "write the geometry back over
+#: this file". It holds the ABSOLUTE PATH of the file that was handed over;
+#: MoloM compares the two (`roundtrip_requested` in its `__main__.py`), and
+#: without it opening an .xyz only imports it. Orcastrator never set it until
+#: 2026-12-16, which is why a round trip showed no banner and saved nothing.
+ROUNDTRIP_ENV = "MOLOM_ROUNDTRIP_FILE"
+
 #: What the file is called inside the scratch directory. A real name rather
 #: than a `mkstemp` one, because it is a path a user may well see in a status
 #: line - the same reasoning as MoloM's own round 84.
@@ -58,6 +65,25 @@ def request_path(scratch_dir):
     return os.path.join(scratch_dir, SPEC_FILENAME)
 
 
+def plain_env(env=None):
+    # type: (Optional[dict]) -> dict
+    """A copy of the environment that asks MoloM for nothing: for a launch
+    that only shows a geometry. Saving there must not touch the file."""
+    out = dict(os.environ if env is None else env)
+    out.pop(ROUNDTRIP_ENV, None)
+    out.pop(GEOMSPEC_ENV, None)
+    return out
+
+
+def roundtrip_env(xyz_path, env=None):
+    # type: (str, Optional[dict]) -> dict
+    """The environment for a launch that EDITS `xyz_path` in place. Set for
+    whatever program is configured: one that does not read it is not affected."""
+    out = plain_env(env)
+    out[ROUNDTRIP_ENV] = os.path.abspath(str(xyz_path))
+    return out
+
+
 def launch_env(path, env=None):
     # type: (str, Optional[dict]) -> dict
     """A copy of the environment with the request in it.
@@ -65,8 +91,11 @@ def launch_env(path, env=None):
     A COPY, never the live `os.environ`: the variable is a question asked of
     ONE launch, and leaving it set in this process would arm every later one
     - including a launch of something the user repointed the slot at.
+
+    The geometry write-back is NOT asked for here: the file may be a finished
+    job's output, and the question is about constraints, not about the atoms.
     """
-    out = dict(os.environ if env is None else env)
+    out = plain_env(env)
     out[GEOMSPEC_ENV] = str(path)
     return out
 

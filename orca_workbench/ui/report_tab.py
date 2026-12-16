@@ -44,9 +44,8 @@ class ReportTab(ttk.Frame):
                   foreground="#444").pack(side=tk.LEFT, padx=4)
         b_refresh = ttk.Button(top, text="Scan for finished calcs", command=self.rescan)
         b_refresh.pack(side=tk.RIGHT, padx=4)
-        tip(b_refresh, "Scan every calc's .out file for normal termination and list them. Done on "
-                       "demand (not on opening the tab) because it reads a file per calc — slow "
-                       "over the cluster's shared filesystem with many calcs.")
+        tip(b_refresh, "Look for finished calculations. This reads every output file and can "
+                       "take a while.")
 
         paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         paned.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=4, pady=4)
@@ -70,9 +69,8 @@ class ReportTab(ttk.Frame):
         self.tree.bind("<Control-A>", self._select_all)
         install_tree_shift_select(self.tree)
         self.tree.bind("<Enter>", lambda e: self.tree.focus_set(), add="+")
-        tip(self.tree, "Calculations that terminated normally (only these have results to "
-                       "extract). Multi-select with click / Ctrl+click / Shift+click / Ctrl+A. "
-                       "With nothing selected, Generate uses all finished calcs.")
+        tip(self.tree, "The finished calculations. With none selected, the report covers all "
+                       "of them.")
 
         # Right: extractors + output controls
         right = ttk.Frame(paned)
@@ -84,7 +82,7 @@ class ReportTab(ttk.Frame):
         all_cb = ttk.Checkbutton(ext_frame, text="All of the below", variable=self.all_var,
                                  command=self._on_toggle_all)
         all_cb.pack(anchor=tk.W, padx=4, pady=(4, 2))
-        tip(all_cb, "Tick/untick every extractor at once.")
+        tip(all_cb, "Tick or untick all.")
         ttk.Separator(ext_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=4, pady=2)
         ttk.Label(ext_frame, text="(tip: click-and-drag down the boxes to flip several at once)",
                   foreground="#888").pack(anchor=tk.W, padx=16, pady=(0, 2))
@@ -120,8 +118,7 @@ class ReportTab(ttk.Frame):
             cb.bind("<Button-1>", lambda e, v=var: self._paint_press(v))
             cb.bind("<B1-Motion>", self._paint_motion)
             cb.bind("<ButtonRelease-1>", self._paint_release)
-            tip(cb, "Applies to calc type: {}. Skipped automatically for calcs that don't "
-                    "contain it.".format(ex.applies_hint))
+            tip(cb, "Found in: {}. Calculations without it are skipped.".format(ex.applies_hint))
         bind_mousewheel(box_canvas, box_canvas)   # wheel scrolls anywhere over the list
 
         out_frame = ttk.LabelFrame(right, text="Output")
@@ -132,8 +129,8 @@ class ReportTab(ttk.Frame):
         self.name_var = tk.StringVar(value="report")
         name_entry = ttk.Entry(row, textvariable=self.name_var)
         name_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
-        tip(name_entry, "Base name for the output files: <name>.json and <name>.csv, written to "
-                        "the project root. Existing files with the same name are overwritten.")
+        tip(name_entry, "Name of the report files in the project folder. Files with the same "
+                        "name are replaced.")
 
         # Format + CSV-styling controls (same options as the Workflow Report node).
         # Rebuilt on a format change so the CSV rows show only in CSV/both modes.
@@ -145,10 +142,8 @@ class ReportTab(ttk.Frame):
                                     font=("TkDefaultFont", 10, "bold"),
                                     bg="#cfe8cf", activebackground="#bfe0bf")
         self.b_generate.pack(side=tk.TOP, fill=tk.X, padx=4, pady=(2, 6))
-        tip(self.b_generate, "Run the selected extractors over the selected (or all) finished "
-                             "calcs and write the report to the project root in the chosen "
-                             "format. Shows a progress bar; the JSON keeps full detail, the CSV "
-                             "is a flat scalar summary (customisable columns) for spreadsheets.")
+        tip(self.b_generate, "Write the report for the selected calculations, or for all if "
+                             "none is selected.")
 
         log_frame = ttk.LabelFrame(self, text="Log")
         log_frame.pack(side=tk.TOP, fill=tk.X, padx=4, pady=4)
@@ -216,8 +211,7 @@ class ReportTab(ttk.Frame):
             return   # no CSV options when JSON-only
         b_cols = ttk.Button(f, text="Customise CSV columns...", command=self._edit_csv_columns)
         b_cols.pack(anchor=tk.W, pady=(4, 0))
-        tip(b_cols, "Pick which properties become CSV columns, rename their headers, and set "
-                    "their left-to-right order. Rows are always calculations.")
+        tip(b_cols, "Choose the columns of the CSV file, their names and their order.")
         summary = ("all default columns" if not self._csv_columns
                    else "{} custom column(s)".format(len(self._csv_columns)))
         ttk.Label(f, text="CSV: one row per calculation - " + summary,

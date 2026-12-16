@@ -46,11 +46,22 @@ class Molecule(object):
     locked: bool = False              # user "Lock molecule" flag (Ctrl+L / the Lock column):
                                       # greys the row and protects it from removal. Distinct
                                       # from coords_locked (which is about SMILES regeneration).
+    # The next two are saved in the project's "molecule_flags", not in the
+    # molecule itself: versions up to 1.7 refuse a molecule with a field they
+    # do not know, and then the project would not open on a machine that has
+    # not been updated yet.
+    charge_unknown: bool = False      # imported without a charge, and the user has not set
+                                      # one: `charge` is 0 only because it must be a number
+    outdated_smiles: Optional[str] = None  # the SMILES from before a geometry edit that
+                                      # changed the molecule; `smiles` is None then, so
+                                      # nothing can use the old one by mistake
 
     @classmethod
     def from_dict(cls, d):
-        # Be tolerant of older project files that lack the newer fields.
-        d = dict(d)
+        # Be tolerant of older project files that lack the newer fields, and of
+        # newer ones that have fields this version does not know.
+        known = set(cls.__dataclass_fields__)
+        d = {k: v for k, v in d.items() if k in known}
         d.setdefault("gen_smiles", None)
         d.setdefault("gen_error", None)
         d.setdefault("locked", False)
@@ -62,6 +73,28 @@ class Molecule(object):
         # clobber its original coordinates.
         d.setdefault("coords_locked", d.get("method") == "imported")
         return cls(**d)
+
+    def require_charge(self):
+        # type: () -> None
+        """Raise ValueError if nobody has said which charge this molecule has.
+        Every way to an ORCA input goes through this, in the window and without."""
+        if self.charge_unknown:
+            raise ValueError("the charge of '{}' is not set (Molecules tab)".format(
+                self.filename))
+
+    def xyz_metadata(self):
+        # type: () -> dict
+        """The JSON string for the comment line of this molecule's .xyz. An
+        unknown charge is left out, so that nobody reads it as 0 later."""
+        out = {"name": self.name, "smiles": self.smiles}
+        if not self.charge_unknown:
+            out["charge"] = self.charge
+            out["multiplicity"] = self.multiplicity
+        out["method"] = self.method
+        out["comment"] = self.comment
+        if self.gen_smiles:
+            out["gen_smiles"] = self.gen_smiles
+        return out
 
 
 @dataclass
@@ -132,6 +165,29 @@ class PlannedCalc(object):
         return [c for c in project.planned_calcs if c.parent_id == self.id]
 
 
+# Molecule fields kept apart from the molecules in the file (see Molecule).
+_MOLECULE_FLAGS = ("charge_unknown", "outdated_smiles")
+
+
+def _molecule_dict(mol):
+    # type: (Molecule) -> dict
+    d = asdict(mol)
+    for name in _MOLECULE_FLAGS:
+        d.pop(name, None)
+    return d
+
+
+def _molecule_flags(molecules):
+    # type: (list) -> dict
+    """{filename: {flag: value}} for the molecules that have any flag set."""
+    out = {}
+    for m in molecules:
+        flags = {n: getattr(m, n) for n in _MOLECULE_FLAGS if getattr(m, n)}
+        if flags:
+            out[m.filename] = flags
+    return out
+
+
 def _calc_dict(calc):
     # type: (PlannedCalc) -> dict
     d = asdict(calc)
@@ -162,8 +218,8 @@ class Project(object):
 
     def to_dict(self):
         # Note: usermail is intentionally NOT serialised — see field comment.
-        return {
-            "molecules": [asdict(m) for m in self.molecules],
+        out = {
+            "molecules": [_molecule_dict(m) for m in self.molecules],
             "planned_calcs": [_calc_dict(c) for c in self.planned_calcs],
             # Keep the legacy singular key = the primary folder so an older app
             # version still finds a recipe dir; the plural is the source of truth.
@@ -171,6 +227,10 @@ class Project(object):
             "recipe_dirs": list(self.recipe_dirs),
             "workflow": self.workflow,
         }
+        flags = _molecule_flags(self.molecules)
+        if flags:
+            out["molecule_flags"] = flags
+        return out
 
     @classmethod
     def from_dict(cls, d, path=None):
@@ -180,10 +240,16 @@ class Project(object):
             single = d.get("recipe_dir")
             dirs = [single] if single else []
         dirs = [x for x in dirs if x]
+        molecules = [Molecule.from_dict(m) for m in d.get("molecules", [])]
+        flags = d.get("molecule_flags") or {}
+        for m in molecules:
+            for name, value in (flags.get(m.filename) or {}).items():
+                if name in _MOLECULE_FLAGS:
+                    setattr(m, name, value)
         return cls(
             path=path,
             usermail=d.get("usermail", ""),
-            molecules=[Molecule.from_dict(m) for m in d.get("molecules", [])],
+            molecules=molecules,
             planned_calcs=[PlannedCalc.from_dict(c) for c in d.get("planned_calcs", [])],
             recipe_dir=(dirs[0] if dirs else None),
             recipe_dirs=list(dirs),

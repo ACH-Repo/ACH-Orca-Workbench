@@ -12,7 +12,7 @@ from tkinter import messagebox, ttk
 
 from orca_workbench.core import geomspec as G
 from orca_workbench.core.molom_link import SEND_BUTTON_LABEL
-from orca_workbench.ui.modal import fit_to_content, make_modal
+from orca_workbench.ui.modal import ScrollArea, make_modal
 
 # combobox display -> coordinate-type letter
 _TYPE_CHOICES = ["B: bond (2 atoms)", "A: angle (3)", "D: dihedral (4)", "C: cartesian (1)"]
@@ -57,29 +57,29 @@ class GeomSpecDialog(tk.Toplevel):
         self._define_in_molom = define_in_molom
         self._rows = []   # [{frame, type_var, atoms_var, value_var}]
 
-        ttk.Label(self, text=(
-            "Freeze coordinates and/or run relaxed surface scans for this optimisation. "
-            "Atom indices are 0-based (see the list). A blank constraint value freezes the "
-            "current value. Needs an OPT recipe (`! Opt`).\n"
-            "Values may be a number OR an expression measured from the input geometry: "
-            "current (the scanned/constrained coordinate), B(i,j), A(i,j,k), D(i,j,k,l), "
-            "plus + - * /.  e.g. scan from 'current' to 'current + 1.5'."),
-            justify=tk.LEFT, wraplength=600, foreground="#444").pack(
-            side=tk.TOP, fill=tk.X, padx=12, pady=(12, 6))
-
-        self._build_atom_reference()
-        self._build_constraints()
-        self._build_scan()
-
         btns = ttk.Frame(self)
         btns.pack(side=tk.BOTTOM, fill=tk.X, padx=12, pady=10)
         ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=4)
         ttk.Button(btns, text="Save", command=self._save).pack(side=tk.RIGHT, padx=4)
         ttk.Button(btns, text="Clear all", command=self._clear_all).pack(side=tk.LEFT)
 
+        area = ScrollArea(self)      # so that Save stays in reach with many rows
+        area.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        self._body = area.inner
+        ttk.Label(self._body, text=(
+            "Hold bonds, angles, dihedrals or atoms during the optimisation, or scan them over "
+            "a range. Atom numbers start at 0. An empty value keeps what the starting geometry "
+            "has.\n"
+            "A value is a number or a formula with current, B(i,j), A(i,j,k) and D(i,j,k,l), "
+            "which are measured in the starting geometry, e.g. current + 1.5."),
+            justify=tk.LEFT, wraplength=600, style="Muted.TLabel").pack(
+            side=tk.TOP, fill=tk.X, padx=12, pady=(12, 6))
+        self._build_atom_reference()
+        self._build_constraints()
+        self._build_scan()
+
         self._load(spec)
         self.bind("<Escape>", lambda e: self.destroy())
-        fit_to_content(self)
         make_modal(self, parent)
 
     def _launch_molom(self):
@@ -104,7 +104,7 @@ class GeomSpecDialog(tk.Toplevel):
     # ---- atom reference -------------------------------------------------
 
     def _build_atom_reference(self):
-        frame = ttk.LabelFrame(self, text="Atoms (index : element  x  y  z)")
+        frame = ttk.LabelFrame(self._body, text="Atoms (index : element  x  y  z)")
         frame.pack(side=tk.TOP, fill=tk.X, padx=12, pady=4)
         if self._view_xyz is not None:
             bar = ttk.Frame(frame)
@@ -112,7 +112,7 @@ class GeomSpecDialog(tk.Toplevel):
             ttk.Button(bar, text="View geometry (3D)...",
                        command=self._view_xyz).pack(side=tk.LEFT)
             ttk.Label(bar, text="opens the reference molecule so you can read off atom "
-                      "indices", foreground="#888").pack(side=tk.LEFT, padx=6)
+                      "indices", style="Muted.TLabel").pack(side=tk.LEFT, padx=6)
         if self._define_in_molom is not None:
             bar2 = ttk.Frame(frame)
             bar2.pack(side=tk.TOP, fill=tk.X, padx=4, pady=(2, 0))
@@ -120,9 +120,9 @@ class GeomSpecDialog(tk.Toplevel):
                        command=self._launch_molom).pack(side=tk.LEFT)
             ttk.Label(bar2, text="pick the atoms there and press '{}' - this "
                       "dialog fills in".format(SEND_BUTTON_LABEL),
-                      foreground="#888").pack(side=tk.LEFT, padx=6)
+                      style="Muted.TLabel").pack(side=tk.LEFT, padx=6)
         cols = ("idx", "el", "x", "y", "z")
-        tv = ttk.Treeview(frame, columns=cols, show="headings", height=min(7, max(3, len(self._atoms))))
+        tv = ttk.Treeview(frame, columns=cols, show="headings", height=min(6, max(3, len(self._atoms))))
         for c, w in (("idx", 50), ("el", 50), ("x", 90), ("y", 90), ("z", 90)):
             tv.heading(c, text=c)
             tv.column(c, width=w, anchor=tk.W)
@@ -137,7 +137,7 @@ class GeomSpecDialog(tk.Toplevel):
     # ---- constraints ----------------------------------------------------
 
     def _build_constraints(self):
-        outer = ttk.LabelFrame(self, text="Constraints (freeze coordinates)")
+        outer = ttk.LabelFrame(self._body, text="Constraints (freeze coordinates)")
         outer.pack(side=tk.TOP, fill=tk.X, padx=12, pady=4)
         hdr = ttk.Frame(outer)
         hdr.pack(side=tk.TOP, fill=tk.X, padx=4)
@@ -150,7 +150,7 @@ class GeomSpecDialog(tk.Toplevel):
         # look like a stray (and inert) default bond constraint.
         self._cons_empty = ttk.Label(outer, text="No constraints — click + Add constraint "
                                      "to freeze a bond/angle/dihedral/atom.",
-                                     foreground="#888")
+                                     style="Muted.TLabel")
         self._cons_empty.pack(side=tk.TOP, anchor=tk.W, padx=6, pady=(0, 2))
         ttk.Button(outer, text="+ Add constraint", command=self._add_row).pack(
             side=tk.TOP, anchor=tk.W, padx=4, pady=(2, 4))
@@ -195,27 +195,24 @@ class GeomSpecDialog(tk.Toplevel):
         would have been a GUI more restrictive than the program it drives -
         Christian: "the entire point of it is being a GUI for orca".
         """
-        outer = ttk.LabelFrame(self, text="Relaxed surface scans (optional)")
+        outer = ttk.LabelFrame(self._body, text="Relaxed surface scans (optional)")
         outer.pack(side=tk.TOP, fill=tk.X, padx=12, pady=4)
         self._scan_frame = ttk.Frame(outer)
         self._scan_frame.pack(side=tk.TOP, fill=tk.X, padx=4, pady=2)
         self._scan_rows = []
         self._scan_empty = ttk.Label(
             outer, text="No scan \u2014 click + Add scan to walk a coordinate "
-            "while everything else relaxes.", foreground="#888")
+            "while everything else relaxes.", style="Muted.TLabel")
         self._scan_empty.pack(side=tk.TOP, anchor=tk.W, padx=6, pady=(0, 2))
         ttk.Button(outer, text="+ Add scan", command=self._add_scan).pack(
             side=tk.TOP, anchor=tk.W, padx=4, pady=(2, 4))
         self._scan_note = ttk.Label(
-            outer, text="", foreground="#666", wraplength=560,
+            outer, text="", style="Muted.TLabel", wraplength=560,
             justify=tk.LEFT)
         self._scan_note.pack(side=tk.TOP, anchor=tk.W, padx=4, pady=(0, 2))
-        ttk.Label(outer, text="Distances in \u00c5, angles/dihedrals in degrees. "
-                  "'points' is how many GEOMETRIES ORCA runs, not how many "
-                  "intervals - `-180, -60, 4` gives -180, -140, -100, -60. "
-                  "from/to accept expressions, e.g. from=current, "
-                  "to=current+1.5 (elongate the bond by 1.5 \u00c5).",
-                  foreground="#666", wraplength=560, justify=tk.LEFT).pack(
+        ttk.Label(outer, text="Distances in \u00c5, angles in degrees. \"points\" counts the "
+                  "geometries: from -180 to -60 in 4 points is -180, -140, -100, -60.",
+                  style="Muted.TLabel", wraplength=560, justify=tk.LEFT).pack(
                       side=tk.TOP, anchor=tk.W, padx=4, pady=(0, 4))
 
     def _add_scan(self, ctype="B", atoms="", start="", end="", steps=10):

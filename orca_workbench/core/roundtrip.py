@@ -5,11 +5,100 @@ Pure/UI-free and I/O-only here — the ui layer launches the editor and drives t
 'edit then re-import' handshake. RDKit handles MDL molfiles/SDF directly; other
 formats (ChemDraw .cdx/.cdxml, Marvin .mrv) fall back to OpenBabel if present.
 
-The geometry round-trip (Avogadro) needs nothing here — Avogadro saves the .xyz
-in place, so the ui just re-reads it via core.coords.
+The geometry round trip works on one .xyz file: the app hands it to a 3D editor,
+the editor saves over it, and `WatchedXyz` notices and reads it. What the new
+geometry means for SMILES and charge is `core/species.py`.
 """
 
 import os
+from typing import Optional, Tuple
+
+from orca_workbench.core import coords as coords_mod
+
+# Programs that show a geometry but do not save an .xyz back over the file they
+# were given. A double-click on a molecule opens them view-only.
+VIEW_ONLY_PROGRAMS = ("molden", "pymol", "vmd", "jmol", "ovito", "mercury", "xmakemol")
+# Programs known to edit, also when only the 3D VIEWER slot names them.
+EDITORS = ("molom", "avogadro")
+
+
+def program_stem(program):
+    # type: (Optional[str]) -> str
+    """'C:/.../PyMOLWin.exe' -> 'pymolwin'"""
+    base = os.path.basename(str(program or "").replace("\\", "/")).lower()
+    stem, ext = os.path.splitext(base)
+    return stem if ext in (".exe", ".bat", ".cmd", ".com", ".sh", ".appimage") else base
+
+
+def friendly_name(program):
+    # type: (Optional[str]) -> str
+    """What to call a program in a message: MoloM, Avogadro, or its own name."""
+    stem = program_stem(program)
+    for key, name in (("molom", "MoloM"), ("avogadro", "Avogadro"), ("pymol", "PyMOL"),
+                      ("molden", "molden"), ("chemdraw", "ChemDraw"), ("jmol", "Jmol"),
+                      ("marvin", "Marvin"), ("vmd", "VMD")):
+        if stem.startswith(key):
+            return name
+    return stem or "the program"
+
+
+def can_edit_geometry(program, chosen_as_editor):
+    # type: (Optional[str], bool) -> bool
+    """Can this program save an edited geometry back? Yes if it was set as the 3D
+    editor and is not one of the known viewers, or if it is a known editor."""
+    stem = program_stem(program)
+    if not stem or stem.startswith(VIEW_ONLY_PROGRAMS):
+        return False
+    return bool(chosen_as_editor) or stem.startswith(EDITORS)
+
+
+def write_empty_xyz(path):
+    # type: (str) -> None
+    """An .xyz with no atoms, to be drawn in the editor."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("0\n\n")
+
+
+class WatchedXyz(object):
+    """Notices when another program has saved over an .xyz file.
+
+    `poll()` returns (atoms, comment line) once per save. A save counts when the
+    file looks the same at two polls in a row and holds as many atoms as its
+    first line says, so a file that is still being written is left alone."""
+
+    def __init__(self, path):
+        # type: (str) -> None
+        self.path = path
+        self._known = self._signature()
+        self._seen = self._known
+
+    def _signature(self):
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return None
+        return (getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)), st.st_size)
+
+    def mark_known(self):
+        # type: () -> None
+        """The app itself just wrote the file: not a save by the editor."""
+        self._known = self._seen = self._signature()
+
+    def poll(self):
+        # type: () -> Optional[Tuple[list, str]]
+        now = self._signature()
+        if now is None or now == self._known:
+            self._seen = now
+            return None
+        if now != self._seen:
+            self._seen = now
+            return None
+        found = coords_mod.read_complete_xyz(self.path)
+        if found is None:
+            return None
+        self._known = now
+        return found
 
 # Structure files a 2D editor might save. Order = read-preference for a tie.
 STRUCTURE_EXTS = (".mol", ".sdf", ".mol2", ".cdxml", ".cdx", ".mrv", ".smi")

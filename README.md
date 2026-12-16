@@ -150,7 +150,7 @@ stay `.json`. The headless `--execute_project` and `--archive_export` commands (
 
 | Tab | What it does |
 |-----|--------------|
-| **Molecules** | Build 3D structures from SMILES (auto charge/multiplicity, optional "coord-gen SMILES" metal-swap trick), paste a whole list from ChemDraw, see a 2D depiction, double-click to open in Avogadro/molden. |
+| **Molecules** | Build 3D structures from SMILES (auto charge/multiplicity, optional "coord-gen SMILES" metal-swap trick), paste a whole list from ChemDraw, see a 2D depiction, double-click to edit the geometry in MoloM or Avogadro (molden on the gateway: view only). |
 | **Recipes** | A searchable, sortable, favouritable library of ORCA input templates. A recipe = calc type (OPT/FREQ/NMR/…) + method label + optional variant + the template text. |
 | **Calculations** | The job lifecycle in one place: plan calcs, **derive** follow-ups from finished ones (inherits the optimised geometry), build `.inp`/`.slurm`, submit via `sbatch` (or **Run locally** on a PC), refresh status via `squeue` (F5), double-click for a live plot. Right-click a finished FREQ/NMR for a simulated spectrum. |
 | **Report** | Pick finished calculations and extractors (energy, geometry, trajectory, frequencies + IR, NMR shieldings, thermochemistry, dipole, HOMO–LUMO) and write a `<name>.json` + flat `<name>.csv` summary. |
@@ -217,7 +217,7 @@ Once installed (see [Installation → On a Windows PC](#on-a-windows-pc)), the s
 
 - **Run locally** replaces Submit when `sbatch` isn't found: point the app at your local `orca` executable once (remembered in `~/.orca_workbench.json`) and it runs the built jobs through a serial queue — one at a time by default — streaming each `.out` so the live plots, reports, and the Workflow pipeline all work just as they do on the cluster. The button label and behaviour switch on their own based on whether `sbatch`/`squeue` are present.
 - **Cores are capped to your CPU.** When building for a local run, a recipe's `%pal nprocs` is clamped to the number of cores the machine reports (falling back to 2), so a recipe that asks for 8 won't oversubscribe a 4-core laptop. On the cluster the recipe's value is used as-is.
-- **Avogadro** opens locally: double-click a molecule, point it at your `Avogadro2.exe` once, and it's remembered in `~/.orca_workbench.json`.
+- **MoloM or Avogadro** edits geometries: set it once under Settings > External programs > 3D editor, then double-click a molecule. What you save there is taken over by itself. See [Editing a geometry](docs/usage.md#editing-a-geometry-in-molom-or-avogadro).
 - **Coordinate generation, recipes, spectra, and reports** all work the same.
 
 ---

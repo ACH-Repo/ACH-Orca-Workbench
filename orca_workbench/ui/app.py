@@ -24,7 +24,10 @@ from orca_workbench.core.project import (
     LEGACY_PROJECT_EXT, PROJECT_EXT, TEMPSAVE_NAME, Project, find_tempsave,
     is_legacy_project_path, is_tempsave_path, load_project, project_filetypes,
     save_project, with_project_ext)
+from orca_workbench.ui import error_window
 from orca_workbench.ui import extprog
+from orca_workbench.ui import starting as starting_mod
+from orca_workbench.ui import help_window
 from orca_workbench.ui import tooltip as tooltip_mod
 from orca_workbench.ui.modal import make_modal
 from orca_workbench.ui.shortcuts import bind_mousewheel, install_global_text_shortcuts
@@ -77,6 +80,8 @@ class App(object):
         self.root = root
         diag.attach_root(root)
         root.title(APP_NAME)
+        # An error inside a button, menu entry or key press: log + window.
+        self.error_reporter = error_window.install(root)
         root.geometry("1100x720")          # fallback size if maximising fails
         _maximize(root)
 
@@ -97,6 +102,9 @@ class App(object):
         # (extra X round-trips), which we avoid on a high-latency link.
         tooltip_mod.set_enabled(bool(config_mod.get("tooltips", True))
                                 and not features.is_simple())
+
+        from orca_workbench.ui import theming
+        theming.style_notes(ttk.Style(self.root))    # a skin sets its own later
 
         with diag.timed("startup:total"):
             self._build_menu()
@@ -236,7 +244,10 @@ class App(object):
         menubar.add_cascade(label="Settings", menu=setmenu)
 
         helpmenu = tk.Menu(menubar, tearoff=0)
-        helpmenu.add_command(label="Node graphs...", command=self.on_help_nodegraph)
+        helpmenu.add_command(label="Tables and keys...",
+                             command=lambda: help_window.show_tables_and_keys(self.root))
+        helpmenu.add_command(label="Node graphs...",
+                             command=lambda: help_window.show_node_graphs(self.root))
         helpmenu.add_separator()
         helpmenu.add_command(label="Check coordinate backends...", command=self.on_diagnose)
         if diag.is_enabled():
@@ -357,10 +368,8 @@ class App(object):
         email_entry = ttk.Entry(toolbar, textvariable=self.email_var, width=40)
         email_entry.pack(side=tk.LEFT, padx=4, pady=4)
         self.email_var.trace_add("write", lambda *_: self._on_email_change())
-        _email_tip = ("Your email address for #SBATCH --mail-user (SLURM emails you on job "
-                      "start/end/fail). Stored in your per-user config (~/.orca_workbench.json), "
-                      "NOT in the project file — so sharing or publishing a project never leaks "
-                      "an email address. Leave blank for no email.")
+        _email_tip = ("SLURM sends mail to this address when a job starts, ends or fails. It "
+                      "is kept in your own settings, not in the project.")
         tip(email_label, _email_tip)
         tip(email_entry, _email_tip)
 
@@ -371,8 +380,7 @@ class App(object):
         if not features.is_simple():
             styles_btn = ttk.Button(toolbar, text="Styles...", command=self.on_open_styles)
             styles_btn.pack(side=tk.RIGHT, padx=(4, 10), pady=4)
-            tip(styles_btn, "Re-skin the app (Default / Dark / Frutiger Aero / Boombox). "
-                            "Applies immediately; remembered between sessions.")
+            tip(styles_btn, "Change the colours of the whole app.")
         self.tooltips_var = tk.BooleanVar(value=tooltip_mod.is_enabled())
         tt_cb = ttk.Checkbutton(toolbar, text="Show tooltips", variable=self.tooltips_var,
                                 command=self._on_tooltips_toggle)
@@ -448,8 +456,13 @@ class App(object):
         self.root.bind_all("<Control-Prior>", lambda e: self._cycle_tab(-1))
 
         self.status_var = tk.StringVar(value="Ready.")
-        status = ttk.Label(self.root, textvariable=self.status_var, anchor=tk.W, relief=tk.SUNKEN)
-        status.pack(side=tk.BOTTOM, fill=tk.X)
+        status_row = ttk.Frame(self.root, relief=tk.SUNKEN, borderwidth=1)
+        # Before the notebook, so that a small window squeezes the tabs, not this.
+        status_row.pack(side=tk.BOTTOM, fill=tk.X, before=self.notebook)
+        ttk.Label(status_row, textvariable=self.status_var, anchor=tk.W).pack(
+            side=tk.LEFT, fill=tk.X, expand=True)
+        # "Starting MoloM ..." with a moving bar, left of the status text.
+        self.start_sign = starting_mod.StartSign(status_row)
 
     def _add_lazy_tab(self, attr, text, image, module_name, class_name):
         # type: (str, str, tk.PhotoImage, str, str) -> None
@@ -858,99 +871,6 @@ class App(object):
                             "it as {}.".format(path, LEGACY_PROJECT_EXT, PROJECT_EXT))
         else:
             self.set_status("Opened {}".format(path))
-
-    def on_help_nodegraph(self):
-        """Scrollable help for the node-graph editor (the on-canvas line is terse)."""
-        win = tk.Toplevel(self.root)
-        win.title("Node graphs — help")
-        win.geometry("640x580")
-        ttk.Label(win, text="Workflow node graph editor",
-                  font=("TkDefaultFont", 12, "bold")).pack(anchor=tk.W, padx=14, pady=(12, 2))
-        body = ttk.Frame(win)
-        body.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=(14, 0), pady=4)
-        canvas = tk.Canvas(body, highlightthickness=0)
-        sb = ttk.Scrollbar(body, orient=tk.VERTICAL, command=canvas.yview)
-        canvas.configure(yscrollcommand=sb.set)
-        sb.pack(side=tk.RIGHT, fill=tk.Y)
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        inner = ttk.Frame(canvas)
-        wid = canvas.create_window((0, 0), window=inner, anchor="nw")
-        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(wid, width=e.width))
-
-        def section(t):
-            ttk.Label(inner, text=t, font=("TkDefaultFont", 10, "bold")).pack(
-                anchor=tk.W, padx=4, pady=(10, 2))
-
-        def bullet(t):
-            ttk.Label(inner, text="•  " + t, wraplength=560, justify=tk.LEFT).pack(
-                anchor=tk.W, padx=14, pady=1)
-
-        ttk.Label(inner, wraplength=580, justify=tk.LEFT, foreground="#333",
-                  text="Build a pipeline by adding nodes and wiring their pins. The graph runs "
-                       "chronologically from left to right: each node's output geometry / results "
-                       "feed the node(s) it connects to.").pack(anchor=tk.W, padx=4, pady=(4, 2))
-        section("Adding & wiring")
-        bullet("Palette buttons / F3: add a node (F3 searches every type; try "
-               "typing what you want to DO, e.g. 'align').")
-        bullet("Drag output pin -> input pin: wire them. Dropping on an occupied "
-               "SINGLE input REPLACES its old wire.")
-        bullet("Geometry inputs on calculation nodes (and on Combine / Filter) take "
-               "SEVERAL wires: everything arriving is merged into one molecule list, "
-               "so one Optimize can serve three branches. Each molecule still gets "
-               "its own calculation, resolved along the branch it came in on.")
-        bullet("Drag a CONNECTED input pin: pick the wire up — re-plug it "
-               "elsewhere, or drop it on empty space to delete it.")
-        bullet("Drop an unconnected node onto a wire: splice it in between.")
-        bullet("Drop a new wire on empty space: pick a new node to connect.")
-        bullet('"V": connect the two selected nodes.')
-        bullet('"J" / "L" / "K": cut the selection\'s input / output / all wires.')
-        section("Selecting & moving")
-        bullet("Click / Ctrl+click: select / multi-select.")
-        bullet("Drag empty space: box-select.   Ctrl+A: select all.   Alt+A: "
-               "clear the selection.")
-        bullet("Ctrl+C / Ctrl+V: copy / paste the selected nodes (with their "
-               "internal wires).")
-        bullet("Drag a node: move it.")
-        bullet('Scroll: zoom.   Middle/right-drag: pan.   "0": reset view.')
-        section("Tidying (Blueprint-style)")
-        bullet('"Q": straighten the selection (wires run straight) AND space it '
-               "evenly left-to-right.")
-        bullet("Shift+W / Shift+S: align top / bottom edges.")
-        bullet("Shift+A / Shift+D: align left / right edges.")
-        bullet("Right after Q / Shift+WASD: the ARROW keys tune the spacing "
-               "(Left/Right = horizontal gap, Up/Down = vertical) until you click.")
-        bullet('"C": frame the selection.   "T": add a comment note.')
-        bullet("Ctrl+V with an image on the clipboard (or right-click > Paste image): "
-               "drop a picture on the canvas — a sketch, a spectrum, a screenshot. "
-               "The file is copied into the project's WORKFLOW_IMG folder, so the "
-               "graph stays portable; drag its corner to resize, double-click to open "
-               "it full size.")
-        section("Running")
-        bullet("Generate only (grey): expand to calcs, don't launch.")
-        bullet("Run pipeline (amber): launch automatically; keep app open.")
-        bullet("Submit unattended (green): hand to SLURM; app can close.")
-        bullet("Refresh (blue, F5): update status + show result buttons.")
-        bullet("Select a node first: run only that network.")
-        section("Good to know")
-        bullet("Ctrl+Z / Ctrl+Y: undo / redo graph edits.")
-        bullet("A node that has run locks its recipe and can't be deleted "
-               "(delete its calcs first). Report nodes stay editable.")
-        bullet("A Combine that feeds a calculation must have a NAME, a charge and a "
-               "multiplicity: the merged molecule is named after it, so a name you "
-               "chose keeps re-runs pointing at the same results instead of making "
-               "new molecules. The editor walks you to the empty box.")
-        bullet("Only geometries a calculation actually runs on appear in the Molecules "
-               "tab. Intermediate Transform steps are written to TRANSFORM/ as files "
-               "you can inspect, but aren't added as molecules.")
-        section("Feel familiar?")
-        ttk.Label(inner, wraplength=580, justify=tk.LEFT, foreground="#555",
-                  text="This editor is largely inspired by Unreal Engine 5's Blueprint system and "
-                       "by KNIME, so it deliberately shares their feel and several of their "
-                       "hotkeys — if you've used either, you should feel right at home.").pack(
-                           anchor=tk.W, padx=4, pady=(2, 10))
-        bind_mousewheel(canvas, canvas)   # wheel scrolls anywhere over the popup
-        ttk.Button(win, text="Close", command=win.destroy).pack(side=tk.BOTTOM, pady=8)
 
     def _set_default_cores(self):
         from tkinter import simpledialog

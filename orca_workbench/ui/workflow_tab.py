@@ -165,24 +165,12 @@ class WorkflowTab(ttk.Frame):
         b_refresh = tk.Button(bar, text="Refresh (F5)", command=self.on_refresh_status,
                               bg="#d3e6f5", activebackground="#c3dcf0")
         b_refresh.pack(side=tk.RIGHT, padx=(12, 2))
-        tip(b_refresh, "Re-query job status and rebuild each node's results, so finished nodes "
-                       "light up and their plot/viewer buttons appear. Also works after reopening "
-                       "a project (rebuilds the node->calc map from the calcs themselves).")
-        tip(b_run, "Expand this pipeline into calculations and run them automatically: each step "
-                   "builds and launches as its input geometry becomes ready, and a Condition node "
-                   "decides live whether its downstream branch runs (e.g. only do NMR if the "
-                   "Frequencies job found no imaginary modes). Watch progress here and on the "
-                   "Calculations tab. The app must stay open while it advances.\n\nSelect a node "
-                   "(or several) first to run ONLY that pipeline — handy when the canvas holds "
-                   "several independent networks. With nothing selected, every network runs.")
-        tip(b_unatt, "Cluster only. Submit the whole pipeline as a SLURM dependency chain: each "
-                     "step is held until the job it needs finishes, and a Condition becomes a "
-                     "check inside the job. SLURM then runs everything on its own — you can close "
-                     "Orcastrator and MobaXterm. Use this for long pipelines you don't want to "
-                     "babysit. (Selection scoping works the same as Run pipeline.)")
-        tip(b_gen, "Expand the pipeline into planned calculations (with geometry parent-links and "
-                   "conditional gates) and jump to the Calculations tab — but don't launch them. "
-                   "Use this if you want to review or edit before running.")
+        tip(b_refresh, "Ask for the state of the jobs and show the results on the nodes (F5).")
+        tip(b_run, "Build and start everything step by step while the app stays open. Select a "
+                   "node to run only its network.")
+        tip(b_unatt, "Hand everything to SLURM, so that the app can be closed. Select a node "
+                     "to submit only its network.")
+        tip(b_gen, "Add the calculations to the Calculations tab without starting them.")
 
         ttk.Label(self, text="Add nodes to the canvas and connect their pins to build a workflow, "
                   "run chronologically from left to right.  For hotkeys and the full guide: "
@@ -513,10 +501,7 @@ class WorkflowTab(ttk.Frame):
         ent = ttk.Entry(self.cfg_frame, textvariable=var, width=28)
         ent.pack(anchor=tk.W, padx=8, pady=1)
         var.trace_add("write", lambda *_a: self._set_cfg(node, "extra_keywords", var.get().strip()))
-        tip(ent, "Appended to the recipe's ! line for every job this node builds — e.g. "
-                 "'UseSym' (optimise within the molecule's point group / Cs, C2v, …), "
-                 "'TightSCF', 'Grid5'. Space-separated; duplicates of the recipe's own "
-                 "keywords are ignored.")
+        tip(ent, "Added to the ! line of every job of this node, e.g. UseSym or TightSCF.")
 
     def _recipe_search_combo(self, node, key="recipe"):
         """Recipe picker that lets you type AND see the filtered list at the same time
@@ -674,43 +659,38 @@ class WorkflowTab(ttk.Frame):
             btns.pack(anchor=tk.W, padx=18, pady=(0, 3))
             if ctype == "FREQ" and done:
                 b = ttk.Button(btns, text="IR", width=4, command=lambda c=calc: ct._plot_ir([c]))
-                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the simulated IR spectrum.")
+                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the IR spectrum.")
             if ctype == "NMR" and done:
                 b = ttk.Button(btns, text="NMR", width=5, command=lambda c=calc: ct._plot_nmr([c]))
-                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the simulated NMR spectrum.")
+                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the NMR spectrum.")
             if ctype == "TDDFT" and done:
                 b = ttk.Button(btns, text="UV-Vis", width=7, command=lambda c=calc: ct._plot_uvvis([c]))
-                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the simulated UV-Vis absorption spectrum.")
+                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the UV-Vis spectrum.")
             if ctype == "EPR" and done:
                 b = ttk.Button(btns, text="EPR", width=5, command=lambda c=calc: ct._plot_epr([c]))
-                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the simulated EPR spectrum.")
+                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the EPR spectrum.")
                 b = ttk.Button(btns, text="ENDOR", width=6, command=lambda c=calc: ct._plot_endor([c]))
-                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the simulated ENDOR spectrum "
-                                                     "(RF transitions of the coupled nuclei).")
+                b.pack(side=tk.LEFT, padx=1); tip(b, "Plot the ENDOR spectrum.")
             if ctype == "OPT" and done:
                 trj = ct._calc_file(calc, calc.molecule_filename + "_trj.xyz")
                 if trj:
                     b = ttk.Button(btns, text="Traj", width=5,
                                    command=lambda p=trj: ct._open_3d(p, slot="traj_viewer_path"))
                     b.pack(side=tk.LEFT, padx=1)
-                    tip(b, "Open the optimisation trajectory (<mol>_trj.xyz), a multi-frame .xyz. "
-                           "molden and Avogadro animate it as a movie; you can also load it into "
-                           "PyMOL or VMD as a trajectory.")
+                    tip(b, "Play the optimisation as a movie.")
             if calc.job_id:
                 b = ttk.Button(btns, text="Live", width=5, command=lambda c=calc: ct._open_live(c))
                 b.pack(side=tk.LEFT, padx=1)
-                tip(b, "Open the live SCF / geometry-convergence plot.")
+                tip(b, "Show the progress of the SCF and of the geometry.")
             if done:
                 lbl3d = {"FREQ": "Modes", "OPT": "Geometry"}.get(ctype, "Struct")
                 b = ttk.Button(btns, text=lbl3d, width=max(7, len(lbl3d) + 1),
                                command=lambda c=calc: self._open_structure(c))
                 b.pack(side=tk.LEFT, padx=1)
-                tip(b, "Open in your external 3D viewer (Avogadro/molden). For a FREQ job this "
-                       "opens the .out so you can animate the normal modes; otherwise the "
-                       "optimised geometry.")
+                tip(b, "Open the geometry in the 3D viewer, or the vibrations of a FREQ.")
                 b2 = ttk.Button(btns, text="Out", width=4,
                                 command=lambda c=calc: self._open_output(c))
-                b2.pack(side=tk.LEFT, padx=1); tip(b2, "Open the ORCA .out file.")
+                b2.pack(side=tk.LEFT, padx=1); tip(b2, "Open the ORCA output.")
         if len(calcs) > len(shown):
             ttk.Label(self.cfg_frame, text="… and {} more (see the Calculations tab)."
                       .format(len(calcs) - len(shown)), foreground="#888").pack(anchor=tk.W, padx=10)
@@ -2971,10 +2951,8 @@ class WorkflowTab(ttk.Frame):
         ttk.Button(row2, text="Down", width=6, command=lambda: move_block(1)).pack(side=tk.LEFT, padx=1)
         tbtn = ttk.Button(row2, text="On/Off", width=8, command=lambda: toggle_enabled())
         tbtn.pack(side=tk.LEFT, padx=1)
-        tip(tbtn, "Enable / disable the selected op(s) without deleting them (Space, or "
-                  "click the [x] box). A disabled op is skipped when the geometry is "
-                  "built — untick one, hit Preview, and you see exactly what it "
-                  "contributes.")
+        tip(tbtn, "Switch the selected steps on or off (Space). Steps that are off are "
+                  "skipped.")
 
         def cycle_moiety():
             """Step the ring-orientation of a moiety op through its N symmetry-
@@ -3015,10 +2993,7 @@ class WorkflowTab(ttk.Frame):
         if has_moiety(node.config.get("ops") or []):
             cbtn = ttk.Button(f, text="Cycle moiety orientation >", command=cycle_moiety)
             cbtn.pack(anchor=tk.W, padx=8, pady=(0, 2))
-            tip(cbtn, "Force the moiety op to the NEXT of its N symmetry-equivalent ring "
-                      "fits and open the 3D preview. Click repeatedly to step through them "
-                      "and keep the orientation that looks right (it's saved on the op). "
-                      "Cycles the selected moiety op, or the last one.")
+            tip(cbtn, "Try the next of the equivalent ring orientations and show it in 3D.")
         ttk.Label(f, text="Tip: click the [x] box (or Space) to switch an op off without losing "
                   "it; Delete removes the selection; Ctrl+Z / Ctrl+Y undo/redo. Multi-select ops "
                   "(Shift/Ctrl-click) and move them as a block, or drag a row to reorder. To "
@@ -3256,10 +3231,8 @@ class WorkflowTab(ttk.Frame):
         row.pack(fill=tk.X, padx=8)
         b = ttk.Button(row, text="Snap...", width=8, command=on_add)
         b.pack(side=tk.LEFT, padx=1)
-        tip(b, "Add a placement: put an atom of one fragment at a chosen distance from "
-               "an atom of another (e.g. a donor H 1.9 A from an acceptor O), along a "
-               "chosen direction. The mobile fragment is translated only — the "
-               "orientation you built with Transform nodes is preserved.")
+        tip(b, "Put an atom of one fragment at a set distance from an atom of another. Neither "
+               "fragment is turned.")
         ttk.Button(row, text="Edit...", width=7, command=on_edit).pack(side=tk.LEFT, padx=1)
         ttk.Button(row, text="Remove", width=8, command=on_remove).pack(side=tk.LEFT, padx=1)
         ttk.Button(row, text="On/Off", width=8, command=toggle).pack(side=tk.LEFT, padx=1)
@@ -3338,17 +3311,11 @@ class WorkflowTab(ttk.Frame):
             b = ttk.Button(self.cfg_frame, text="Preview output (3D)...",
                            command=lambda: self._preview_node_geometry(node))
         b.pack(anchor=tk.W, padx=8, pady=(8, 2))
-        tip(b, "Execute the geometry pipeline up to THIS node only and open the "
-               "result in the external 3D viewer. Nothing is added to the project — "
-               "a pure debug view, so you can iterate on rotations/shifts before "
-               "running anything.")
+        tip(b, "Show the geometry as it is after this node. Nothing is added to the project.")
         wbtn = ttk.Button(self.cfg_frame, text="Write output to file...",
                           command=lambda: self._write_node_geometry(node))
         wbtn.pack(anchor=tk.W, padx=8, pady=(0, 2))
-        tip(wbtn, "Export this node's output geometry to a coordinate file — .xyz "
-                  "natively, or any format OpenBabel / RDKit on this machine can "
-                  "write (.mol, .sdf, .pdb, .mol2, ...), chosen by the extension "
-                  "you save with.")
+        tip(wbtn, "Save the geometry of this node as a file (.xyz, .mol, .sdf, .pdb, ...).")
 
     def _write_node_geometry(self, node):
         """Export the node's output stream to coordinate file(s). Format follows
@@ -3575,9 +3542,7 @@ class WorkflowTab(ttk.Frame):
 
         b = ttk.Button(f, text="Write now", command=lambda: self._write_node_now(node))
         b.pack(anchor=tk.W, padx=8, pady=(8, 2))
-        tip(b, "Write the geometries currently arriving at this node. Reads each molecule's "
-               "CURRENT .xyz now (like Transform/Combine), so place Write before the "
-               "calculation nodes — it exports the input geometries, not optimised ones.")
+        tip(b, "Write the geometries that arrive at this node now, before any calculation.")
         ttk.Label(f, text="Several wires can feed one Write (its geometry input fans in), so you "
                   "can pile molecules from different branches into one trajectory.",
                   foreground="#999", wraplength=220, justify=tk.LEFT).pack(
@@ -3678,15 +3643,11 @@ class WorkflowTab(ttk.Frame):
         b1 = ttk.Button(f, text="Expand ZPVA (needs finished FREQ)",
                         command=lambda: self._zpva_expand(node))
         b1.pack(anchor=tk.W, padx=8, pady=2)
-        tip(b1, "Read the .hess of the finished upstream Frequencies job, generate the +/-dq "
-                "mode-displaced single-points (one shared equilibrium + 2 per real mode per "
-                "isotopologue), and add them as 'zpva' calculations. Build + submit them in the "
-                "Calculations tab as usual.")
+        tip(b1, "Add the displaced single points, once the Frequencies job has finished.")
         b2 = ttk.Button(f, text="Assemble ZPVA", command=lambda: self._zpva_assemble(node))
         b2.pack(anchor=tk.W, padx=8, pady=2)
-        tip(b2, "Once the displaced jobs have finished, average the property over the zero-point "
-                "motion and (if isotopologues were given) report the isotope shifts. Writes a "
-                "report and opens a results window.")
+        tip(b2, "Average the property over the displaced points once they have finished, and "
+                "write a report.")
         ttk.Label(f, text="Wire Frequencies -> ZPVA, run the FREQ job, then Expand. After the "
                   "displaced jobs finish, Assemble.", foreground="#777", wraplength=220,
                   justify=tk.LEFT).pack(anchor=tk.W, padx=8, pady=(4, 0))
@@ -3831,8 +3792,8 @@ class WorkflowTab(ttk.Frame):
             xyz_rel = "ZPVA/{}/{}.xyz".format(sub, fname)
             if self.app.project.molecule_by_filename(fname) is None:
                 coords_mod.write_xyz(os.path.join(root, xyz_rel), atoms,
-                                     {"name": fname, "comment": "ZPVA {} of {}".format(
-                                         g["role"], base)})
+                                     {"name": fname, "charge": charge, "multiplicity": mult,
+                                      "comment": "ZPVA {} of {}".format(g["role"], base)})
                 self.app.project.molecules.append(Molecule(
                     name=fname, filename=fname, smiles=None, charge=charge, multiplicity=mult,
                     comment="ZPVA {} geometry of {} (mode {}, sign {})".format(

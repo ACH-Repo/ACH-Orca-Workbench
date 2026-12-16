@@ -145,6 +145,35 @@ def note(message):
         pass
 
 
+def log_error(text, path=None):
+    # type: (str, Optional[str]) -> Optional[str]
+    """Write the traceback of a failed action to the log, with the time.
+
+    In log mode stderr IS the log. Started from a terminal, the text goes to
+    the terminal as before and to `~/.orca_workbench.log` as well, so the
+    error window can always name one file. Returns the log's path, or None if
+    it could not be written. Never raises: this runs while an error is being
+    reported."""
+    stamped = "{}  an action failed\n{}\n".format(
+        time.strftime("%Y-%m-%d %H:%M:%S"), (text or "").rstrip())
+    wrote_stderr = False
+    try:
+        sys.stderr.write(stamped)
+        sys.stderr.flush()
+        wrote_stderr = True
+    except Exception:
+        pass
+    path = path or log_path()
+    if in_log_mode() and wrote_stderr:
+        return path
+    try:
+        with open(path, "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(stamped)
+    except OSError:
+        return None
+    return path
+
+
 def start_detached(cmd, log=None, popen=None):
     # type: (List[str], object, object) -> object
     """Start `cmd` in a session of its own (Linux/macOS), stdin closed and output
@@ -157,3 +186,88 @@ def start_detached(cmd, log=None, popen=None):
     return (popen or subprocess.Popen)(
         cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
         start_new_session=True, close_fds=True, env=env)
+
+
+# ------------------------------------------------------ has it opened a window?
+
+def has_window(pid):
+    # type: (int) -> Optional[bool]
+    """Does process `pid`, or a process it started, show a window? None when that
+    cannot be told (everywhere but Windows). `molom.exe` is a small launcher
+    that starts Python, so the window belongs to a child of the process we
+    started."""
+    if sys.platform != "win32":
+        return None
+    try:
+        pids = _process_tree(int(pid))
+        return _any_visible_window(pids)
+    except Exception:
+        return None
+
+
+def _process_tree(pid):
+    """`pid` and every process below it (Windows)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)          # TH32CS_SNAPPROCESS
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        raise OSError("no process list")
+    children = {}        # type: Dict[int, List[int]]
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        more = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while more:
+            children.setdefault(entry.th32ParentProcessID, []).append(entry.th32ProcessID)
+            more = k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    found, todo = set(), [pid]
+    while todo:
+        p = todo.pop()
+        if p not in found:
+            found.add(p)
+            todo.extend(children.get(p, ()))
+    return found
+
+
+def _any_visible_window(pids):
+    import ctypes
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    u32.EnumWindows.argtypes = [proto, wintypes.LPARAM]
+    u32.IsWindowVisible.argtypes = [wintypes.HWND]
+    u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    u32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    hit = []
+
+    def look(hwnd, _lparam):
+        owner = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value in pids and u32.IsWindowVisible(hwnd):
+            r = wintypes.RECT()
+            u32.GetWindowRect(hwnd, ctypes.byref(r))
+            if r.right - r.left > 1 and r.bottom - r.top > 1:
+                hit.append(hwnd)
+                return False
+        return True
+
+    u32.EnumWindows(proto(look), 0)
+    return bool(hit)

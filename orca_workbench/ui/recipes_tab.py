@@ -73,23 +73,15 @@ class RecipesTab(ttk.Frame):
         # Destructive — placed last (after Reload library) with a wide gap so it
         # isn't fat-fingered next to the routine buttons.
         b_del.pack(side=tk.LEFT, padx=(40, 2))
-        tip(b_new, "Create a new recipe (a blank skeleton) and select it for editing. It's saved "
-                   "immediately — no Save step. Edit it in place; delete it if you don't want it.")
-        tip(b_dup, "Duplicate the selected recipe (with '(copy)' appended). The copy appears in "
-                   "the list right away as its own file; edit it freely without touching the original.")
-        tip(b_del, "DELETE the selected recipe(s) — single or bulk. This permanently removes the "
-                   "JSON file(s) from disk; it cannot be undone. Planned calculations referencing "
-                   "them will show 'recipe missing'.\n\nTo stop showing a whole folder WITHOUT "
-                   "deleting any files, use Manage folders instead.\n\n"
-                   "Keyboard shortcut: Delete (with the recipe list focused).")
-        tip(b_addfolder, "Add another recipe folder to this project. Its recipes are appended to "
-                         "the library and shown under their own divider; new recipes still save to "
-                         "the primary folder. (Same as Recipes menu > Add recipe directory.)")
-        tip(b_managefolder, "Reorder recipe folders, set which is primary (where New/Duplicate "
-                            "save), or UNLINK a folder. Unlinking only removes it from this "
-                            "project's list — it never deletes any files on disk.")
-        tip(b_reload, "Re-scan the recipe folder(s) from disk. Use after editing a recipe file "
-                      "externally (double-click → your text editor).")
+        tip(b_new, "Add an empty recipe. It is saved at once.")
+        tip(b_dup, "Make a copy of the selected recipe.")
+        tip(b_del, "Delete the files of the selected recipes for good. To only hide a folder, "
+                   "use Manage folders.")
+        tip(b_addfolder, "Show the recipes of another folder too.")
+        tip(b_managefolder, "Change the order of the recipe folders, choose where new recipes "
+                            "go, or take a folder off the list. No files are deleted.")
+        tip(b_reload, "Read the recipe folders again, e.g. after changing a file outside the "
+                      "app.")
 
         # Auto-save status indicator, far right.
         self.status_lbl = ttk.Label(toolbar, text="", foreground="#1a7a1a")
@@ -97,9 +89,7 @@ class RecipesTab(ttk.Frame):
 
         self.dir_label = ttk.Label(toolbar, text="", foreground="#666")
         self.dir_label.pack(side=tk.LEFT, padx=20)
-        tip(self.dir_label, "Recipe folder(s) holding the JSON files. Add more via Recipes menu > "
-                            "Add recipe directory; reorder/remove via Manage recipe directories. "
-                            "When several are loaded, the list is grouped by folder.")
+        tip(self.dir_label, "The folders these recipes come from.")
 
         # Search bar.
         search_bar = ttk.Frame(self)
@@ -112,9 +102,9 @@ class RecipesTab(ttk.Frame):
         b_clear = ttk.Button(search_bar, text="Clear", width=8,
                              command=lambda: self.search_var.set(""))
         b_clear.pack(side=tk.LEFT)
-        tip(search_entry, "Filter the list by name/method/variant/type as you type. Doesn't "
-                          "touch files.")
-        tip(b_clear, "Clear the search filter.")
+        tip(search_entry, "Show only recipes whose name, method, variant or type contains this "
+                          "text.")
+        tip(b_clear, "Show all recipes again.")
 
         paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         paned.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
@@ -158,11 +148,8 @@ class RecipesTab(ttk.Frame):
         self.tree.bind("<Delete>", lambda e: (self.on_delete(), "break")[1])
         self.tree.bind("<Double-1>", self._on_double_click)
         self.tree.bind("<Enter>", lambda e: self.tree.focus_set(), add="+")
-        tip(self.tree, "Recipe library. Click a row to load it into the editor (edits auto-save). "
-                       "Double-click to open its JSON in your text editor.\n\n"
-                       "Click a column header to sort (again to reverse). Favorites (*) stay "
-                       "pinned on top. Ctrl+click toggles, Shift+click extends, Ctrl+A all, "
-                       "Delete removes.")
+        tip(self.tree, "Click a recipe to edit it; changes are saved at once. Double-click "
+                       "opens its file in the text editor.")
 
         right = ttk.Frame(paned)
         paned.add(right, weight=3)
@@ -175,21 +162,25 @@ class RecipesTab(ttk.Frame):
         self.variant_var = tk.StringVar()
         self.favorite_var = tk.BooleanVar(value=False)
         lbl, ent = self._meta_row(meta, 0, "Name:", self.name_var)
-        _nt = "Display name. Editing it renames the recipe in place and updates any planned calcs that used it."
+        _nt = "Name of the recipe. Calculations that use it follow when you change it."
         tip(lbl, _nt); tip(ent, _nt)
         lbl, ent = self._meta_row(meta, 1, "Calc type:", self.calctype_var, width=20)
-        tip(lbl, "OPT/FREQ/NMR/SP/… — a directory level under calcs/<mol>/<category>/.")
-        tip(ent, "OPT/FREQ/NMR/SP/… — a directory level under calcs/<mol>/<category>/.")
+        tip(lbl, "Kind of calculation, e.g. OPT, FREQ, NMR or SP. It names a folder level "
+                 "under calcs.")
+        tip(ent, "Kind of calculation, e.g. OPT, FREQ, NMR or SP. It names a folder level "
+                 "under calcs.")
         lbl, ent = self._meta_row(meta, 2, "Method label:", self.method_var)
-        tip(lbl, "e.g. B3LYP_DEF2-TZVPP. A directory level.")
-        tip(ent, "e.g. B3LYP_DEF2-TZVPP. A directory level.")
+        tip(lbl, "Method and basis set, e.g. B3LYP_DEF2-TZVPP. It names a folder level under "
+                 "calcs.")
+        tip(ent, "Method and basis set, e.g. B3LYP_DEF2-TZVPP. It names a folder level under "
+                 "calcs.")
         lbl, ent = self._meta_row(meta, 3, "Variant (optional):", self.variant_var)
-        tip(lbl, "Optional disambiguator (RIJCOSX_D4, NoFrozenCore, …) — an extra directory level.")
-        tip(ent, "Optional disambiguator (RIJCOSX_D4, NoFrozenCore, …) — an extra directory level.")
+        tip(lbl, "Optional addition that tells similar recipes apart, e.g. RIJCOSX_D4.")
+        tip(ent, "Optional addition that tells similar recipes apart, e.g. RIJCOSX_D4.")
         fav_check = ttk.Checkbutton(meta, text="* Favorite (pin to top of list)",
                                     variable=self.favorite_var, command=self._on_favorite_toggle)
         fav_check.grid(row=4, column=0, columnspan=2, sticky=tk.W, padx=4, pady=(4, 2))
-        tip(fav_check, "Pin this recipe to the top of the list. Applies immediately.")
+        tip(fav_check, "Keep this recipe at the top of the list.")
         meta.columnconfigure(1, weight=1)
 
         # Auto-apply edits on any field change (debounced).
@@ -208,10 +199,8 @@ class RecipesTab(ttk.Frame):
         install_text_shortcuts(self.text)
         self.text.bind("<<Modified>>", self._on_text_modified)
         tip(self.text,
-            "The full ORCA .inp template. Anything here ends up in the .inp, except "
-            "!!##COORDS_SEC##!! becomes the * xyz CHARGE MULT ... * block. Keep the %pal nprocs "
-            "line — the requested cores are read from it.\n\n"
-            "Edits auto-save. Ctrl+A select · Ctrl+Z undo · Ctrl+Y redo.")
+            "The ORCA input. The line !!##COORDS_SEC##!! is replaced by charge, multiplicity "
+            "and coordinates of the molecule.")
 
         self.warn_lbl = ttk.Label(right, text="", foreground="#b00000")
         self.warn_lbl.pack(side=tk.TOP, anchor=tk.W, padx=4, pady=(0, 2))

@@ -9,7 +9,9 @@ read, so a hung read blocks the whole interpreter, not just one thread.
 Not imported by the app at runtime; invoked as
     python -m orca_workbench.core._obabel_worker <fmt> <path>
 It prints exactly one JSON object on stdout:
-    {"ok": true, "structures": [{"atoms": [[sym, x, y, z], ...], "name": str|null}, ...]}
+    {"ok": true, "structures": [{"atoms": [[sym, x, y, z], ...], "name": str|null,
+                                 "charge": int}, ...]}
+(the charge means something only for coords.CHARGED_FORMATS)
     {"ok": false, "error": "..."}
 """
 
@@ -48,7 +50,8 @@ def main(argv):
             atoms = [[sym(a.atomicnum), float(a.coords[0]), float(a.coords[1]),
                       float(a.coords[2])] for a in mol.atoms]
             title = (getattr(mol, "title", "") or "").strip()
-            structs.append({"atoms": atoms, "name": title or None})
+            structs.append({"atoms": atoms, "name": title or None,
+                            "charge": int(mol.charge)})
         sys.stdout.write(json.dumps({"ok": True, "structures": structs}))
         return 0
     except Exception as e:

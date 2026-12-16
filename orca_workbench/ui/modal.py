@@ -7,7 +7,12 @@ grabbing. We also retry on the next idle as a fallback so a transient failure
 doesn't leave the dialog non-modal or crash the callback.
 """
 
+import sys
 import tkinter as tk
+from tkinter import ttk
+
+from orca_workbench.ui.shortcuts import bind_mousewheel
+from orca_workbench.ui.tooltip import screen_at
 
 
 def fit_to_content(window, min_w=0, min_h=0):
@@ -70,6 +75,82 @@ def screen_work_area(window):
     except Exception:
         pass
     return (0, 0, sw, sh)
+
+
+def room_for(window):
+    # type: (tk.Misc) -> tuple
+    """(left, top, right, bottom) of what can be used of the screen `window` is on."""
+    if sys.platform == "win32":
+        return screen_at(window, window.winfo_rootx() + 20, window.winfo_rooty())
+    x, y, w, h = screen_work_area(window)
+    return x, y, x + w, y + h
+
+
+class ScrollArea(ttk.Frame):
+    """The part of a dialog that can grow: as tall as its content while the window
+    fits the screen, and scrolling from then on. Widgets go into `inner`.
+
+    Pack the dialog's buttons (side=BOTTOM) before this one. What is packed last
+    is what a window that is too small leaves out."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self._window = window
+        self._room = None
+        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0)
+        self._bar = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self._bar.set)
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.inner = ttk.Frame(self.canvas)
+        self._item = self.canvas.create_window((0, 0), window=self.inner, anchor=tk.NW)
+        self._waiting = False
+        self.inner.bind("<Configure>", self._changed)
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(
+            self._item, width=e.width))
+
+    def _changed(self, _event=None):
+        if not self._waiting:
+            self._waiting = True
+            self.after_idle(self._fit)
+
+    def _fit(self):
+        """Follow the content, whenever `inner` has changed its size."""
+        self._waiting = False
+        try:
+            if self._room is None:      # asks another program on X11: once is enough
+                self._room = room_for(self._window)
+            self._window.update_idletasks()      # else the sizes below are old ones
+            w, h = self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()
+            others = self._window.winfo_reqheight() - self.canvas.winfo_reqheight()
+            frame = int(self._window.winfo_fpixels("36p"))     # title bar and borders
+            limit = max(120, self._room[3] - self._room[1] - others - frame)
+            self.canvas.configure(width=w, height=min(h, limit), scrollregion=(0, 0, w, h))
+            if h > limit:
+                self._bar.pack(side=tk.RIGHT, fill=tk.Y, before=self.canvas)
+            else:
+                self._bar.pack_forget()
+                self.canvas.yview_moveto(0)
+            bind_mousewheel(self.inner, self.canvas, skip=(ttk.Treeview, tk.Text, tk.Listbox))
+            self.after(20, self._lift)
+        except tk.TclError:
+            pass
+
+    def _lift(self, tries=20):
+        """Move the window up where it would go off the bottom of the screen."""
+        try:
+            window = self._window
+            if not window.winfo_viewable():
+                if tries:
+                    self.after(50, self._lift, tries - 1)
+                return
+            window.update_idletasks()
+            border = window.winfo_rootx() - window.winfo_x()
+            over = (window.winfo_rooty() + window.winfo_height() + border - self._room[3])
+            if over > 0 and window.winfo_y() > self._room[1]:
+                window.geometry("+{}+{}".format(
+                    window.winfo_x(), max(self._room[1], window.winfo_y() - over)))
+        except tk.TclError:
+            pass
 
 
 def _clamp_into(window, area, passes=3):

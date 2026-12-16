@@ -53,11 +53,11 @@ def _is_usable(path):
 # get plugged in.
 PROGRAM_SLOTS = [
     {"key": "viewer_3d_path", "label": "3D viewer (view only)",
-     "desc": "Opens a molecule's geometry read-only — double-click a molecule row, or "
-             "right-click > View geometry. e.g. Avogadro, JMol, PyMOL."},
+     "desc": "Shows a geometry without changing it: right-click > View geometry only in the "
+             "Molecules tab, and results in the other tabs. e.g. Avogadro, JMol, PyMOL."},
     {"key": "editor_3d_path", "label": "3D editor (geometry round-trip)",
-     "desc": "Opens a molecule's .xyz to EDIT the geometry; on save the app reloads it "
-             "(Molecules tab, right-click > Edit geometry). e.g. Avogadro."},
+     "desc": "Opens on a double-click in the Molecules tab. Save there, and the new geometry "
+             "is taken over by itself. e.g. MoloM, Avogadro."},
     {"key": "traj_viewer_path", "label": "Trajectory viewer (optimisation _trj.xyz)",
      "desc": "Opens an optimisation trajectory (multi-frame _trj.xyz) as a movie — Calc tab "
              "'Open trajectory', or a node's Traj button. PyMOL animates these best; for the "
@@ -197,7 +197,7 @@ class ExternalProgramsDialog(tk.Toplevel):
                        command=lambda v=var: self._browse(v)).grid(row=r * 2, column=2, pady=(8, 0))
             ttk.Button(grid, text="Clear", width=6,
                        command=lambda v=var: v.set("")).grid(row=r * 2, column=3, padx=(4, 0), pady=(8, 0))
-            ttk.Label(grid, text=slot["desc"], foreground="#666", justify=tk.LEFT,
+            ttk.Label(grid, text=slot["desc"], style="Muted.TLabel", justify=tk.LEFT,
                       wraplength=620).grid(row=r * 2 + 1, column=1, columnspan=3, sticky=tk.W)
 
         btns = ttk.Frame(self)

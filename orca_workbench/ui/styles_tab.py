@@ -176,7 +176,7 @@ class StylesTab(ttk.Frame):
         # The whole card selects the skin (nicer target than just the radio).
         for w in (card, preview, right):
             w.bind("<Button-1>", lambda e, s=sid: self._on_pick(s))
-        tip(preview, "Click to apply the {} skin.".format(skin["label"]))
+        tip(preview, "Use the {} look.".format(skin["label"]))
 
     def _on_pick(self, skin_id):
         self._skin_var.set(skin_id)

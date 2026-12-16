@@ -7,7 +7,7 @@ calculation — draw a molecule, pick a level of theory, run it, read the result
 
 | Tab | What it does |
 |-----|--------------|
-| **Molecules** | Build 3D structures from SMILES (auto charge/multiplicity, optional "coord-gen SMILES" metal-swap trick), paste a whole list from ChemDraw, see a 2D depiction, double-click to open in Avogadro/molden. |
+| **Molecules** | Build 3D structures from SMILES (auto charge/multiplicity, optional "coord-gen SMILES" metal-swap trick), paste a whole list from ChemDraw, see a 2D depiction, double-click to edit the geometry in MoloM or Avogadro (molden on the gateway: view only). |
 | **Recipes** | A searchable, sortable, favouritable library of ORCA input templates. A recipe = calc type (OPT/FREQ/NMR/…) + method label + optional variant + the template text. |
 | **Calculations** | The job lifecycle in one place: plan calcs, **derive** follow-ups from finished ones (inherits the optimised geometry), build `.inp`/`.slurm`, submit via `sbatch` (or **Run locally** on a PC), refresh status via `squeue` (F5), double-click for a live plot. Right-click a finished FREQ/NMR for a simulated spectrum. |
 | **Report** | Pick finished calculations and extractors (energy, geometry, trajectory, frequencies + IR, NMR shieldings, thermochemistry, dipole, HOMO–LUMO) and write a `<name>.json` + flat `<name>.csv` summary. |
@@ -18,6 +18,80 @@ calculation — draw a molecule, pick a level of theory, run it, read the result
     Both work, but they are the least settled parts of the app and may change
     substantially in future versions. Treat them as conveniences, not a stable
     API.
+
+The colours of the table rows, the mouse and the keys are explained in the app
+under **Help > Tables and keys**.
+
+## Editing a geometry in MoloM or Avogadro
+
+Set the program once under **Settings > External programs > 3D editor**. Then
+double-click a molecule in the Molecules tab.
+
+1. "Starting MoloM for 000 ..." with a moving bar appears at the lower left until
+   the program has its window. A blue line above the table says which molecule
+   is open.
+2. Change the geometry and save with Ctrl+S in the editor. Orcastrator looks at
+   the file about twice a second and takes the new geometry over. You can save
+   as often as you like; nothing has to be confirmed.
+3. The line then says what changed, for example "8 atoms (before: 11). New
+   SMILES: CC."
+
+**What happens to the SMILES.** It is read off the new geometry. Where that is
+not possible, the old SMILES is marked as outdated: the table shows
+"(outdated) CCC", the field is empty, and it is not used for anything.
+**Use it anyway** puts it back. Reading a SMILES off a geometry is not possible
+for complexes of metals, for a geometry with an odd number of electrons at the
+charge that is set (a hydrogen too few, for example), and for a few groups such
+as two nitro groups in one molecule or perchlorate.
+
+**What happens to the charge.** It stays as it is, because MoloM does not write
+it into the file. If charge and multiplicity no longer fit the number of
+electrons, the line and the form say so, and **Set charge...** asks for them.
+
+**A molecule without coordinates** opens too, so that you can draw it. If it has
+a SMILES, the coordinates are made from that first.
+
+**Only looking** at a geometry: right-click > **View geometry only (3D)**. A
+double-click does the same for a locked molecule, and where the configured
+program cannot edit or none is configured (on the gateway: molden).
+
+While a molecule is open in an editor, moving rows does not renumber the files.
+Calculations that were built before keep the old geometry until you build them
+again, and constraints refer to atom numbers that may have changed; the line
+names both cases.
+
+## Where the charge comes from
+
+When you add a structure, its charge is taken from the first of these that
+gives one:
+
+1. the file: the JSON string in the comment line of an `.xyz`
+   (`{"charge": -3, "multiplicity": 1}`), the same in plain words
+   (`... (charge -3, outer ligands bare)`), or the formal charges in a `.mol`
+   or `.sdf`;
+2. the SMILES, if the file has one that describes exactly these atoms;
+3. you: a window lists the structures whose charge is not known.
+
+If you choose **Decide later**, the molecule has a **?** in column Q and its
+calculations are not built, neither in the app nor by `--execute_project`. Before,
+such a molecule got the charge 0 without a word.
+
+Charge and multiplicity can be changed in the form at any time. The form points
+out a multiplicity that does not fit the number of electrons, but lets you keep
+it. The JSON string in the project's `.xyz` file follows what you enter.
+
+## When a metal complex gets no coordinates
+
+RDKit does not know every metal. Enter the SMILES with a metal it knows, often
+Mg, under **Coord-gen SMILES** and press **Generate XYZ**. Then open the molecule
+in the 3D editor and put the real metal back. The optimisation corrects the bond
+lengths.
+
+## When something goes wrong in the app
+
+An error in a button or a menu entry is shown in a window, with the details to
+copy, and written to `~/.orca_workbench.log`. Before, `orca-workbench-gui` did
+nothing visible in that case.
 
 ## When calculations fail
 

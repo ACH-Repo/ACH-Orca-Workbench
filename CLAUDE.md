@@ -1035,7 +1035,69 @@ off the core path and gracefully degradable.
   all). `tests/test_failure_report.py`; tried in the real window with stand-in
   jobs (sacct faked: not on the cluster).
 
+- **Dialog rework, run 1 of 4: repairs, round trip with MoloM, tooltips**
+  (branch `dialog-rework`, stacked on `orcastrator-rename`, 2026-12-16, not
+  pushed). Christian gave the whole rework as four runs, each checked by him
+  before the next: (1) this one; (2) copy/paste and undo of rows, pasted recipes
+  into a `recipes` folder beside the project, Workflow "Add node" chaining;
+  (3) an Add window, an Edit window with everything that belongs to a
+  calculation, batch edits; (4) a Macro menu and a guide for AI agents.
+  (a) **Broken names**: "Geometry constraints / scan..." never opened because
+  `_edit_geom_spec` used `extprog_mod` without an import. `tests/
+  test_undefined_names.py` now checks every module for names that are defined
+  nowhere, and `tests/conftest.py` has a `gui` fixture: the REAL app, hidden,
+  with a temporary home folder and recorded message boxes (`gui.boxes`,
+  `gui.pump(cond)`, `gui.windows(cls)`). Use it for anything that opens a window.
+  Errors in Tk callbacks go to `ui/error_window.py` and the log.
+  (b) **Round trip**: MoloM arms its write-back only when
+  `MOLOM_ROUNDTRIP_FILE` holds the absolute path of the file it is given;
+  `molom_link.roundtrip_env` sets it, `plain_env` removes it for view-only
+  launches. A constraints launch (`launch_env`) does NOT set it, because the
+  file may be a finished job's output. `ui/geometry_trip.py` (`Trips`) polls the
+  file (`roundtrip.WatchedXyz`: a save counts once, and only when complete) and
+  shows a line above the table; there is no window to confirm. What a new
+  geometry means for the record is decided in `core/geometry_edit.py`, always
+  against the geometry that went out, so undoing an edit brings the old SMILES
+  back. `core/species.py`: electrons, multiplicity, SMILES from coordinates
+  (RDKit DetermineBonds; `maxIterations=5000`, or a broken 98-atom peptide takes
+  13-19 s), and what a comment line says.
+  (c) **MoloM writes neither charge nor multiplicity** into the .xyz, leaves
+  formal charges out of its SMILES, fills in missing H there, and shows "Could
+  not open" for an .xyz without atoms although the round trip works. See Open
+  work.
+  (d) **Unknown charge**: `Molecule.charge_unknown` (column Q "?"), set when
+  neither the file nor the SMILES gives a charge and the user did not answer
+  `ui/charge_dialog.py`. `Molecule.require_charge()` raises in every path that
+  writes an input; Transform/Combine pass the mark on. `outdated_smiles` keeps a
+  SMILES that no longer fits. Both are saved in the project's top-level
+  `molecule_flags`, NOT in the molecule: versions up to 1.7.0 do
+  `Molecule(**d)` and would refuse the project. Do the same for new Molecule
+  fields.
+  (e) **Tooltips**: one or two short sentences, ASCII, at most 130 characters
+  (`tests/test_tooltips.py` checks every `tip()`), placed by `tooltip.place`.
+  Longer explanations go into `ui/help_window.py` (Help > Tables and keys,
+  Help > Node graphs) or `docs/usage.md`.
+  (f) `modal.ScrollArea` for dialogs that can grow (pack the buttons first), and
+  the label style `Muted.TLabel` for small print: a fixed `foreground="#666"`
+  cannot be read on the dark skins. About 70 fixed greys are left in other
+  windows.
+  (g) `ui/starting.py`: "Starting MoloM for 000 ..." at the lower left until the
+  program has a window (`procs.has_window`, Windows only; elsewhere 5 s).
+  (h) Trying windows without disturbing the user: create a desktop with
+  `CreateDesktopW`, start the script there, take pictures with `PrintWindow`.
+
 ## Open work / TODO
+- **MoloM side of the round trip** (found 2026-12-16, Christian decides; nothing
+  was changed there): write charge and multiplicity into the .xyz (the JSON
+  string, or `charge: -1 | multiplicity: 1` in the comment line, which is
+  already understood here); put formal charges into its SMILES and do not fill
+  in missing H; open an .xyz with 0 atoms as an empty scene, without the error
+  box, when a round trip is asked for.
+- **Hard-coded greys**: about 70 labels have one (`foreground="#444"` to `"#999"`);
+  the 34 darkest, `#444` to `#666`, are hardly readable on Dark and Boombox.
+  Replace by `style="Muted.TLabel"`.
+- **A sorted table cannot go back to its own order**, and moving molecules needs
+  that order (until the app is restarted). Fits into run 2 of the dialog rework.
 - ~~Rename the package, command and PyPI name to Orcastrator too?~~ **DECIDED
   2026-12-11: no.** `orca_workbench` / `orca-workbench` stay everywhere, and no
   `orcastrator` console entry point is added. Why it was even a question:
@@ -1319,7 +1381,8 @@ off the core path and gracefully degradable.
   two-coordinate scan is a surface rather than a path, so previewing it
   would mean choosing an arbitrary route through the grid.
 
-- **Let a molecule be opened in the 3D editor with NO geometry yet.** Christian,
+- ~~**Let a molecule be opened in the 3D editor with NO geometry yet.**~~ **DONE
+  2026-12-16** (dialog rework, run 1). The original entry: Christian,
   2026-09-03, testing the MoloM round trip: "Cannot launch molom on an empty new
   mol. Asks to generate geometry first. I think OWB should allow to create mols
   from scratch on an empty mol entry." Right, and it is a small change: MoloM
@@ -1333,7 +1396,8 @@ off the core path and gracefully degradable.
 ", or a single placeholder atom) and not refusing the click.
   Note `coords_locked` should NOT be set for such a launch - the whole point is
   that the geometry that comes back is new.
-- **Ask for the MoloM round trip through the ENVIRONMENT, not the argv.**
+- ~~**Ask for the MoloM round trip through the ENVIRONMENT, not the argv.**~~
+  **DONE 2026-12-16** (dialog rework, run 1). The original entry:
   Raised 2026-09-03 with the MoloM side, where the behaviour has already
   changed. MoloM no longer treats "opened with a file argument" as a round
   trip: `molom some.xyz` just imports it, Ctrl+S saves a `.molom` project, and
@@ -1356,7 +1420,8 @@ off the core path and gracefully degradable.
   "1" so that a variable left in a shell cannot arm a write-back for some
   unrelated file opened later. (`molom --roundtrip <file>` exists too, for
   driving it by hand.)
-- **Show that MoloM is STARTING after "Open in 3D".** Christian, 2026-08-27:
+- ~~**Show that MoloM is STARTING after "Open in 3D".**~~ **DONE 2026-12-16**
+  (dialog rework, run 1; `ui/starting.py`). The original entry: Christian, 2026-08-27:
   "on first launch MoloM is kinda slow and there is no indication after double
   click that something is even happening. I think there should be a visual
   indicator that the mol entry is being opened. Maybe an indeterminate loading
@@ -1373,7 +1438,10 @@ off the core path and gracefully degradable.
   this almost for free: `QHeaderView.setSectionResizeMode(Interactive)` plus
   `sectionHandleDoubleClicked` -> `resizeColumnToContents(index)`. Worth doing
   once in a shared helper and applying to every table rather than per tab.
-- **Take the SMILES back from MoloM on a round trip** (raised 2026-08-27 with
+- ~~**Take the SMILES back from MoloM on a round trip**~~ **DONE DIFFERENTLY
+  2026-12-16** (dialog rework, run 1): the SMILES is read off the coordinates
+  here, because MoloM's own leaves out formal charges and fills in missing H. The
+  original entry (raised 2026-08-27 with
   the MoloM side). MoloM can derive a SMILES from the drawn graph
   (`io.structure_to_smiles`), so after "adjust the geometry, then Save" it can
   write the updated SMILES alongside the coordinates - which is what would let

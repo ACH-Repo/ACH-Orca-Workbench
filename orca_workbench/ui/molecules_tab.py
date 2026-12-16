@@ -10,16 +10,20 @@ import time
 import uuid
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-from typing import Optional
+from typing import List, Optional
 
 from orca_workbench.core import config as config_mod
 from orca_workbench.core import coords as coords_mod
+from orca_workbench.core import geometry_edit
 from orca_workbench.core import molom_link
-from orca_workbench.core import procs
 from orca_workbench.core import resolve as resolve_mod
 from orca_workbench.core import roundtrip as roundtrip_mod
-from orca_workbench.ui import extprog as extprog_mod
+from orca_workbench.core import species as species_mod
 from orca_workbench.core.project import Molecule
+from orca_workbench.ui import charge_dialog
+from orca_workbench.ui import extprog as extprog_mod
+from orca_workbench.ui import geometry_trip
+from orca_workbench.ui import starting as starting_mod
 from orca_workbench.ui.depict import smiles_to_photoimage
 from orca_workbench.ui.modal import fit_to_content, make_modal
 from orca_workbench.ui.shortcuts import install_text_shortcuts, install_tree_shift_select
@@ -32,6 +36,29 @@ def imported_stem(base, idx, multi):
     conformer index (genuine identity); a single-structure source keeps the clean
     basename. (Any residual collision is then handled by the _2/_3 deduper.)"""
     return "{}_conf{}".format(base, idx) if multi else base
+
+
+class _Found(object):
+    """A structure read from a file or the clipboard, not yet a molecule."""
+
+    def __init__(self, atoms, meta, comment, stem, origin, label, source=None):
+        self.atoms = atoms
+        self.comment = comment              # the comment line of the .xyz as it stands there
+        # The JSON string of the comment line, or what plain text there says.
+        said = species_mod.read_comment(comment)
+        plain = comment.strip() and not comment.strip().startswith("{")
+        self.charge_from_text = bool(plain and "charge" in said)
+        if plain and said.get("smiles") and not species_mod.smiles_describes(
+                said["smiles"], atoms):
+            del said["smiles"]              # MoloM leaves formal charges out of it
+        self.info = dict(said)
+        self.info.update(meta or {})
+        if plain:
+            self.info.setdefault("file_comment", comment.strip())
+        self.stem = stem                    # wanted file name; None = the next number
+        self.origin = origin                # goes into the molecule's comment
+        self.label = label                  # what to call it in a question
+        self.source = source
 
 
 def imported_comment(base_name, idx, multi):
@@ -63,9 +90,12 @@ class MoleculesTab(ttk.Frame):
         self._drag_item = None  # type: Optional[str]
         self._drag_moved = False
         self._drag_y0 = 0
-        # Molecules already warned (this session) that a geometry edit may have staled
-        # their SMILES — so iterative reloads don't nag each time.
-        self._geom_edit_warned = set()
+        # Row whose charge the user is entering for the first time (it was unknown):
+        # the multiplicity follows the number of electrons until it is typed itself.
+        self._auto_mult_row = None  # type: Optional[str]
+        # Molecules whose .xyz comment line is behind the record (see _sync_comments).
+        self._comment_behind = []
+        self._comment_after = None
         # Depiction cache {smiles: PhotoImage} so switching rows is instant.
         self._depict_cache = {}
         self._depict_image = None  # current displayed image (kept from GC)
@@ -87,51 +117,27 @@ class MoleculesTab(ttk.Frame):
         b_name = ttk.Button(toolbar, text="Add by name...", command=self.on_add_by_name)
         for b in (b_add, b_remove, b_gen, b_gen_all, b_import, b_import_dir, b_paste, b_name):
             b.pack(side=tk.LEFT, padx=2)
-        tip(b_name, "Look up a molecule by chemical name (IUPAC or common), CAS number, "
-                    "InChI, or SMILES via public web services (OPSIN + PubChem), preview the "
-                    "2D structure, and add it. Needs internet; with none, only SMILES/InChI "
-                    "work. The structure's source is recorded in the molecule's comment.\n\n"
-                    "Shortcut: Ctrl+Shift+N (from anywhere in the app).")
-        tip(b_paste, "Open a dialog showing what's currently in your clipboard parsed as a "
-                     "list of SMILES. You can edit before committing. Same effect as Ctrl+V "
-                     "while hovering the molecule list.\n\n"
-                     "Accepts: dot-separated single line (ChemDraw multi-mol copy), one SMILES "
-                     "per line, or two-column SMILES + name. Auto-detects which column is "
-                     "which via RDKit. Charge & multiplicity auto-filled per molecule.")
-        tip(b_add, "Create a new molecule row immediately and select it for editing (the Name "
-                   "field is focused so you can type straight away). Each press adds one row. If "
-                   "you'd already typed into the form without a row selected, that becomes the "
-                   "new row; otherwise a blank one is added. Edit its fields on the right, then "
-                   "Generate XYZ (or press Add again for the next molecule).")
-        tip(b_remove, "Remove the selected molecule(s) from the project — works on a single row "
-                      "or a bulk selection. Also removes any planned calculations that referenced "
-                      "them. Doesn't delete the .xyz files from disk.\n\n"
-                      "Keyboard shortcut: Delete (with the molecule list focused).")
-        tip(b_gen, "Generate 3D coordinates from SMILES via RDKit (ETKDGv3 + MMFF), falling back "
-                   "to OpenBabel/UFF. Writes XYZ_INI/<filename>.xyz with metadata in the comment "
-                   "line. Works on either the selected molecule(s) — bulk-generates if multiple "
-                   "are selected — or the current draft (auto-commits it first).\n\n"
-                   "Keyboard shortcut: Ctrl+Enter (with the molecule list focused).")
-        tip(b_gen_all, "Generate XYZ for every molecule with status 'pending' (i.e. has a SMILES "
-                       "but no XYZ yet, or was just invalidated by a SMILES edit). Independent "
-                       "of selection — operates across the whole project. Failed rows are NOT "
-                       "retried by this button; use Ctrl+Enter on a failed selection to retry.")
-        tip(b_import, "Import one or many existing structure files as molecules. Multi-select in "
-                      "the dialog (Ctrl+A = all, Shift-click = range, Ctrl-click = add one). "
-                      "Reads .xyz natively (incl. JSON metadata) and converts SDF/MOL/MOL2/PDB/"
-                      "CIF/etc. to .xyz via OpenBabel/RDKit. Each is copied into XYZ_INI/ and "
-                      "locked to its original coordinates (no SMILES regeneration). "
-                      "Multi-structure files (e.g. multi-conformer SDF) let you pick one, "
-                      "several (0,2,5 / 0-3), or all.\n\n"
-                      "SMILES-list files (.smi/.smiles/.csv with SMILES, optionally a name "
-                      "column) are added instead as pending molecules to Generate.\n\n"
-                      "Shortcut: Ctrl+Shift+O.")
-        tip(b_import_dir, "Import every supported structure file in a chosen folder (e.g. a folder "
-                          "full of .xyz or .sdf), in one go. Same conversion + conformer handling "
-                          "as Import files.")
+        tip(b_name, "Find a molecule by name, CAS number, InChI or SMILES on the web (OPSIN, "
+                    "PubChem). Shortcut: Ctrl+Shift+N.")
+        tip(b_paste, "Add molecules from a SMILES list or .xyz text on the clipboard. "
+                     "Shortcut: Ctrl+V in the list.")
+        tip(b_add, "Add an empty molecule. Type a SMILES on the right, or double-click its row "
+                   "to draw it.")
+        tip(b_remove, "Remove the selected molecules and their planned calculations (Delete). "
+                      "The .xyz files stay on disk.")
+        tip(b_gen, "Make 3D coordinates from the SMILES of the selected molecules "
+                   "(Ctrl+Enter).")
+        tip(b_gen_all, "Make 3D coordinates for every molecule that has a SMILES but no "
+                       "coordinates yet.")
+        tip(b_import, "Add structures from files (.xyz, .sdf, .mol, .pdb, .cif, ...) or from a "
+                      "SMILES list (.smi, .csv). Shortcut: Ctrl+Shift+O.")
+        tip(b_import_dir, "Add every structure file of a folder.")
 
         paned = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         paned.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self.paned = paned
+        # Which molecule is open in the 3D editor, and what came back from it.
+        self.trips = geometry_trip.Trips(self, ttk.Frame(self))
 
         left = ttk.Frame(paned)
         paned.add(left, weight=2)
@@ -145,9 +151,9 @@ class MoleculesTab(ttk.Frame):
         col_specs = [
             # (id, label, width, minwidth, stretch)
             ("status",   "Status",   80,  60,  False),
-            ("name",     "Name",     180, 80,  True),
+            ("name",     "Name",     140, 80,  True),
             ("filename", "Filename", 80,  60,  False),
-            ("smiles",   "SMILES",   280, 100, True),
+            ("smiles",   "SMILES",   200, 100, True),
             ("charge",   "Q",        35,  30,  False),
             ("mult",     "M",        35,  30,  False),
             ("lock",     "Lock",     45,  40,  False),
@@ -169,6 +175,7 @@ class MoleculesTab(ttk.Frame):
         self.tree.tag_configure("failed", background="#ffebee")   # pale red
         self.tree.tag_configure("ok", background="")
         self.tree.tag_configure("locked", background="#dcdcdc")   # grey = user-locked
+        self.tree.tag_configure("check", background="#ffe0b2")    # charge or SMILES needs a look
         scroll = ttk.Scrollbar(left, orient=tk.VERTICAL, command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         # Scrollbar before the tree: a wide table packed first would leave the bar
@@ -209,30 +216,8 @@ class MoleculesTab(ttk.Frame):
         self.tree.bind("<Double-1>", self._on_double_click)
         self.tree.bind("<Button-3>", self._on_row_right_click)
         self.tree.bind("<Enter>", lambda e: self.tree.focus_set(), add="+")
-        tip(self.tree, "Molecules in this project.\n\n"
-                       "Row colors (status column shows the same info):\n"
-                       "  white = XYZ generated and ready\n"
-                       "  pale yellow = pending — needs Generate XYZ before this can be exported\n"
-                       "  pale red = generation failed — click the row to see the error in the preview\n\n"
-                       "Selection:\n"
-                       "  click — select one row (form on the right shows it)\n"
-                       "  Ctrl+click — toggle individual rows in/out of selection\n"
-                       "  Shift+click — extend selection to a range\n"
-                       "  Ctrl+A — select all\n\n"
-                       "Keyboard (hover to focus the list, then):\n"
-                       "  Delete — remove selected rows\n"
-                       "  Ctrl+Enter — generate XYZ for selected rows\n"
-                       "  Ctrl+V — paste SMILES list (or an XYZ file string) from clipboard\n"
-                       "  Double-click — view the molecule (opens local Avogadro if available,\n"
-                       "                 else shows the .xyz path to open via MobaXterm)\n\n"
-                       "Reorder rows (renumbers filenames 000, 001, ... top to bottom, the\n"
-                       "fixed naming convention):\n"
-                       "  drag a row up or down, or\n"
-                       "  Alt+Up / Alt+Down to move the selected row (reliable over ThinLinc).\n"
-                       "Clear any column sort first — reordering only applies to insertion order.\n\n"
-                       "With multiple rows selected, the edit form locks and Remove / "
-                       "Generate XYZ act on the whole group. Click a single row again to "
-                       "return to editing.")
+        tip(self.tree, "Double-click opens the molecule in the 3D program, right-click has "
+                       "a menu. More: Help > Tables and keys.")
 
         right = ttk.Frame(paned)
         paned.add(right, weight=3)
@@ -251,55 +236,32 @@ class MoleculesTab(ttk.Frame):
 
         lab, ent = self._field_row(edit, 0, "Name:", self.name_var)
         self._name_entry = ent
-        _nt = "Human-readable name. Shown in the table and stored in the .xyz metadata."
+        _nt = "Any name you like. It is shown in the tables."
         tip(lab, _nt); tip(ent, _nt)
-        lab, ent = self._field_row(edit, 1, "Filename (no .xyz):", self.filename_var)
-        _ft = ("Short identifier used as the .xyz filename AND as the <mol> directory name in "
-               "calcs/. Defaults to the next zero-padded numeric (000, 001, ...) to keep paths "
-               "safe — SLURM and SUSE-side tools choke on whitespace and special characters in "
-               "directory names, which silently breaks jobs.\n\n"
-               "Override with anything you like, but stick to letters/digits/underscore/dash. "
-               "Renaming later moves the molecule in the tree on next export.")
+        lab, ent = self._field_row(edit, 2, "Filename (no .xyz):", self.filename_var)
+        _ft = ("Name of the .xyz file and of the folder for its calculations. Use letters, "
+               "digits, _ and - only.")
         tip(lab, _ft); tip(ent, _ft)
-        lab, ent = self._field_row(edit, 2, "SMILES:", self.smiles_var)
-        _st = ("SMILES (Simplified Molecular Input Line Entry System) string describing the "
-               "real chemical structure. When typed in draft mode, Charge and Multiplicity "
-               "below are auto-filled via RDKit (you can still override either by typing into "
-               "those fields). Leave blank and use Import .xyz if you'd rather start from a "
-               "pre-built geometry.")
+        lab, ent = self._field_row(edit, 4, "SMILES:", self.smiles_var)
+        _st = ("The chemical structure. Charge and multiplicity are filled in from it.")
         tip(lab, _st); tip(ent, _st)
-        lab, ent = self._field_row(edit, 3, "Coord-gen SMILES (optional):", self.gen_smiles_var)
-        _gst = ("Optional alternate SMILES used ONLY by Generate XYZ. The main SMILES stays "
-                "as the true chemical identity (it's what charge/mult are read from and what "
-                "ORCA sees indirectly through the geometry).\n\n"
-                "Typical use: RDKit lacks parameters for some niche metal complexes, but works "
-                "if you swap the metal for one it knows (Mg often substitutes well). Put the "
-                "swapped SMILES here, generate, then edit the .xyz to put the real metal back. "
-                "ORCA's geometry optimisation will fix any bond-length offset from the swap.")
+        lab, ent = self._field_row(edit, 6, "Coord-gen SMILES (optional):", self.gen_smiles_var)
+        _gst = ("Used instead of the SMILES when coordinates are made, e.g. with Mg in place "
+                "of a metal that RDKit does not know.")
         tip(lab, _gst); tip(ent, _gst)
-        lab, ent = self._field_row(edit, 4, "Charge:", self.charge_var, width=8)
-        _ct = ("Net molecular charge = sum of formal charges on all atoms.\n"
-               "Examples: neutral = 0, [NH4]+ = +1, [O]- = -1, [Fe]3+ complex = +3.\n\n"
-               "Auto-filled from SMILES on draft entry (RDKit sums formal charges). Editing "
-               "this field locks it against further auto-updates for the current draft.")
+        lab, ent = self._field_row(edit, 8, "Charge:", self.charge_var, width=8)
+        _ct = ("Total charge of the molecule, e.g. -1 for acetate.")
         tip(lab, _ct); tip(ent, _ct)
-        lab, ent = self._field_row(edit, 5, "Multiplicity:", self.mult_var, width=8)
-        _mt = ("Spin multiplicity 2S+1, where S is the total spin quantum number.\n"
-               "  1 = singlet — all electrons paired (most stable organic molecules at GS)\n"
-               "  2 = doublet — one unpaired electron (radicals: •CH3, NO, NO2)\n"
-               "  3 = triplet — two unpaired electrons, parallel spins (O2 ground state)\n"
-               "  4 = quartet, 5 = quintet, ...\n\n"
-               "Auto-filled from SMILES: RDKit infers unpaired electrons from explicit radical "
-               "markers like [CH3] or [O][O]. For typical closed-shell organics this gives 1. "
-               "Editing this field locks it against further auto-updates for the current draft.")
+        lab, ent = self._field_row(edit, 10, "Multiplicity:", self.mult_var, width=8)
+        _mt = ("Number of unpaired electrons plus one: 1 = all paired, 2 = radical, 3 = "
+               "triplet.")
         tip(lab, _mt); tip(ent, _mt)
-        lab, ent = self._field_row(edit, 6, "Comment:", self.comment_var)
-        _ctt = ("Free-form note. Stored in the .xyz metadata comment line, never read by ORCA. "
-                "Good for tracking provenance — e.g. 'generated with Cu → Mg swap, manually "
-                "swapped back in xyz' or 'minimised in Avogadro first, then re-embedded'.")
+        lab, ent = self._field_row(edit, 12, "Comment:", self.comment_var)
+        _ctt = ("A note for yourself. It is kept in the .xyz file, and ORCA ignores it.")
         tip(lab, _ctt); tip(ent, _ctt)
 
         edit.columnconfigure(1, weight=1)
+        self._build_notes(edit)
 
         # Per-field traces so we know which field fired (lets us auto-fill
         # charge/mult on SMILES change, and detect manual touches).
@@ -327,10 +289,7 @@ class MoleculesTab(ttk.Frame):
                                            command=self.on_edit_smiles_external)
         self._edit_smiles_btn.pack(side=tk.RIGHT, padx=4, pady=(0, 2))
         tip(self._edit_smiles_btn,
-            "Open this molecule's 2D structure in your external 2D editor (set under "
-            "Settings > External programs), draw/modify it, save, then import the edited "
-            "SMILES back here. Updates the SMILES only, never the 3D geometry. With no SMILES "
-            "yet you can draw one from scratch.\n\nShortcut: double-click the structure image.")
+            "Draw or change the structure in the 2D editor and take over its SMILES.")
         self.depict_label = tk.Label(depict_frame, anchor=tk.CENTER, background="white",
                                      text="(no structure)", foreground="#888")
         self.depict_label.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
@@ -341,10 +300,8 @@ class MoleculesTab(ttk.Frame):
         self._current_depict_smiles = ""
         self._depict_resize_after = None
         self.depict_label.bind("<Configure>", self._on_depict_resize)
-        tip(self.depict_label, "2D skeletal depiction of this molecule's real SMILES (not the "
-                               "coord-gen SMILES). Scales to fit the panel; updates as you type "
-                               "a SMILES or select a molecule. Shows '(SMILES not valid)' for "
-                               "incomplete input.")
+        tip(self.depict_label, "Drawn from the SMILES. Double-click to change it in the 2D "
+                               "editor.")
 
         preview_frame = ttk.LabelFrame(vpaned, text="XYZ preview")
         vpaned.add(preview_frame, weight=1)
@@ -357,6 +314,21 @@ class MoleculesTab(ttk.Frame):
         # ttk weights only govern how extra space is shared on resize, not the
         # initial sash position — pin it to ~2/3 once the pane has a real height.
         self.after(200, self._init_vpane_sash)
+
+    def _build_notes(self, edit):
+        """Lines between the fields that show up only when something is wrong:
+        a SMILES from before a geometry edit, a charge that is not known."""
+        self._smiles_note = ttk.Frame(edit)
+        self._smiles_note_text = tk.StringVar()
+        ttk.Button(self._smiles_note, text="Use it anyway",
+                   command=self.on_keep_old_smiles).pack(side=tk.RIGHT)
+        ttk.Label(self._smiles_note, textvariable=self._smiles_note_text,
+                  style="Attention.TLabel", wraplength=420, justify=tk.LEFT).pack(
+            side=tk.LEFT, fill=tk.X, expand=True)
+        self._charge_note_text = tk.StringVar()
+        self._charge_note = ttk.Label(edit, textvariable=self._charge_note_text,
+                                      style="Attention.TLabel", wraplength=520,
+                                      justify=tk.LEFT)
 
     def _field_row(self, parent, row, label, var, width=None):
         lbl = ttk.Label(parent, text=label)
@@ -503,6 +475,7 @@ class MoleculesTab(ttk.Frame):
         finally:
             self._suppress_field_writes = False
         self._set_form_state("disabled")
+        self._update_notes(None)
         self._edit_frame.configure(
             text="{} molecules selected — click a single row to edit, "
                  "or use Remove / Generate XYZ for bulk actions".format(n)
@@ -548,8 +521,95 @@ class MoleculesTab(ttk.Frame):
             self.charge_var.set(str(mol.charge))
             self.mult_var.set(str(mol.multiplicity))
             self.comment_var.set(mol.comment)
+            if mol.charge_unknown:
+                self.charge_var.set("")      # not 0: nobody has said so
         finally:
             self._suppress_field_writes = False
+        self._auto_mult_row = mol.filename if mol.charge_unknown else None
+        self._update_notes(mol)
+
+    def _update_notes(self, mol):
+        # type: (Optional[Molecule]) -> None
+        """Show or hide the two notes in the form for `mol`."""
+        smiles = charge = ""
+        if mol is not None:
+            if mol.outdated_smiles:
+                smiles = "Outdated since the geometry was edited: {}".format(mol.outdated_smiles)
+            if mol.charge_unknown:
+                charge = "The charge is not known. Please enter it."
+            elif mol.generated and mol.gen_status == "ok":
+                atoms = self._atoms_of(mol)
+                if atoms and not species_mod.multiplicity_fits(atoms, mol.charge,
+                                                               mol.multiplicity):
+                    charge = geometry_edit.describe_charge(mol, atoms)
+        self._smiles_note_text.set(smiles)
+        self._charge_note_text.set(charge)
+        if smiles:
+            self._smiles_note.grid(row=5, column=1, sticky=tk.EW, padx=4)
+        else:
+            self._smiles_note.grid_remove()
+        if charge:
+            self._charge_note.grid(row=11, column=1, sticky=tk.W, padx=4)
+        else:
+            self._charge_note.grid_remove()
+
+    def on_keep_old_smiles(self):
+        """The user knows better: the SMILES from before the edit still holds."""
+        mol = self._current_target()
+        if mol is None or not mol.outdated_smiles or getattr(mol, "locked", False):
+            return
+        self.smiles_var.set(mol.outdated_smiles)     # runs _on_field_change
+
+    def _abs_xyz(self, mol):
+        # type: (Molecule) -> Optional[str]
+        if not mol.xyz_path:
+            return None
+        return mol.xyz_path if os.path.isabs(mol.xyz_path) else \
+            os.path.join(self.app.project.root(), mol.xyz_path)
+
+    def _atoms_of(self, mol):
+        # type: (Molecule) -> list
+        path = self._abs_xyz(mol)
+        found = coords_mod.read_complete_xyz(path) if path else None
+        return found[0] if found else []
+
+    # -------------------------------------------------- the .xyz comment line
+
+    def _sync_comments(self, mol):
+        # type: (Molecule) -> None
+        """The JSON string in the .xyz states the charge for whoever imports the
+        file next, so it follows the record, one second after the last edit."""
+        if not any(m is mol for m in self._comment_behind):
+            self._comment_behind.append(mol)
+        if self._comment_after is not None:
+            self.after_cancel(self._comment_after)
+        self._comment_after = self.after(1000, self._write_comments)
+
+    def _write_comments(self):
+        self._comment_after = None
+        todo, self._comment_behind = self._comment_behind, []
+        for mol in todo:
+            if any(m is mol for m in self.app.project.molecules):
+                self._write_comment(mol)
+
+    def _write_comment(self, mol, file_info=None):
+        # type: (Molecule, Optional[dict]) -> None
+        path = self._abs_xyz(mol)
+        if not path or not os.path.isfile(path):
+            return
+        try:
+            metadata = dict(file_info or {})
+            metadata.update(mol.xyz_metadata())
+            if coords_mod.set_xyz_comment(path, metadata, keep_text=file_info is None):
+                self.trips.wrote(path)
+        except OSError:
+            pass       # a read-only file: the record in the project still holds
+
+    def destroy(self):
+        self.trips.stop()
+        super().destroy()
+
+    # ------------------------------------------------------------ the form
 
     def _on_field_change(self, field=None):
         if self._suppress_field_writes:
@@ -561,11 +621,20 @@ class MoleculesTab(ttk.Frame):
         target.name = self.name_var.get()
         new_fname = self.filename_var.get().strip()
         target.smiles = self.smiles_var.get().strip() or None
+        if field == "smiles" and target.smiles:
+            target.outdated_smiles = None
         target.gen_smiles = self.gen_smiles_var.get().strip() or None
         try:
             target.charge = int(self.charge_var.get())
+            if field == "charge":
+                target.charge_unknown = False
         except ValueError:
             pass
+        if field == "charge" and self._auto_mult_row == target.filename \
+                and not target.charge_unknown:
+            self._fill_multiplicity(target)
+        elif field == "mult":
+            self._auto_mult_row = None
         try:
             target.multiplicity = int(self.mult_var.get())
         except ValueError:
@@ -595,6 +664,16 @@ class MoleculesTab(ttk.Frame):
                 target.generated = False
                 target.gen_status = "pending"
                 target.gen_error = None
+            if field in ("charge", "mult"):
+                if not target.smiles and geometry_edit.settle(target, self._atoms_of(target)):
+                    self._suppress_field_writes = True
+                    self.smiles_var.set(target.smiles)
+                    self._suppress_field_writes = False
+                    self._update_depiction(target.smiles)
+            if field in ("smiles", "charge", "mult"):
+                self._update_notes(target)
+            if target.generated:
+                self._sync_comments(target)
             self.app.mark_dirty()
             self._refresh_row(target)
         else:
@@ -614,6 +693,17 @@ class MoleculesTab(ttk.Frame):
         # Live-update the 2D depiction when the SMILES changes.
         if field == "smiles":
             self._update_depiction(target.smiles or "")
+
+    def _fill_multiplicity(self, mol):
+        # type: (Molecule) -> None
+        """The charge of an imported structure was just entered: the lowest
+        multiplicity that its electrons allow, unless the present one fits."""
+        atoms = self._atoms_of(mol)
+        if atoms:
+            mol.multiplicity = species_mod.lowest_multiplicity(atoms, mol.charge)
+            self._suppress_field_writes = True
+            self.mult_var.set(str(mol.multiplicity))
+            self._suppress_field_writes = False
 
     def _maybe_auto_charge_mult(self, target):
         # type: (Molecule) -> None
@@ -691,12 +781,18 @@ class MoleculesTab(ttk.Frame):
         else:
             status = "pending"
         lock = "[x]" if getattr(mol, "locked", False) else "[ ]"
-        return (status, mol.name, mol.filename, mol.smiles or "", mol.charge,
-                mol.multiplicity, lock)
+        smiles = mol.smiles or (
+            "(outdated) " + mol.outdated_smiles if mol.outdated_smiles else "")
+        charge = "?" if mol.charge_unknown else mol.charge
+        return (status, mol.name, mol.filename, smiles, charge, mol.multiplicity, lock)
 
     def _row_tags(self, mol):
         # A locked row greys out (overriding the gen_status colour) so it's obvious.
-        return ("locked",) if getattr(mol, "locked", False) else (mol.gen_status,)
+        if getattr(mol, "locked", False):
+            return ("locked",)
+        if mol.gen_status == "ok" and (mol.charge_unknown or mol.outdated_smiles):
+            return ("check",)
+        return (mol.gen_status,)
 
     def _update_row(self, mol):
         if self.tree.exists(mol.filename):
@@ -911,6 +1007,10 @@ class MoleculesTab(ttk.Frame):
         for c in self.app.project.planned_calcs:
             if c.exported or c.job_id or c.rundir:
                 return {}
+        if self.trips.any_open:
+            # The editor saves to the old file name; another molecule may have
+            # that name after renumbering.
+            return {}
         desired = ["{:03d}".format(i) for i in range(len(mols))]
         remap = {m.filename: new for m, new in zip(mols, desired) if m.filename != new}
         if not remap:
@@ -1141,14 +1241,14 @@ class MoleculesTab(ttk.Frame):
         # delete this entry and add a fresh one.) Leave status untouched.
         if mol.coords_locked:
             if interactive:
-                src = mol.comment or "an imported file"
+                origin = {"edited": "was edited in a 3D editor",
+                          "drawn": "was drawn in a 3D editor"}.get(
+                    mol.method, "was imported from a file")
                 messagebox.showinfo(
                     "Generation blocked",
-                    "'{}' has coordinates imported from {}.\n\n"
-                    "Generation is blocked so the original geometry (and its "
-                    "provenance) is never overwritten. To build coordinates from "
-                    "SMILES instead, delete this entry and add it again from a "
-                    "SMILES.".format(mol.name or mol.filename, src))
+                    "The geometry of '{}' {}, so it is not overwritten by one made from the "
+                    "SMILES.\n\nTo start from the SMILES instead, add it as a new molecule."
+                    .format(mol.name or mol.filename, origin))
             return False
         # Use the alternate gen_smiles if set (metal-swap hack), else the real SMILES.
         gen_was_used = bool((mol.gen_smiles or "").strip())
@@ -1189,22 +1289,14 @@ class MoleculesTab(ttk.Frame):
                     "Install rdkit and/or openbabel:\n  pip install --user rdkit openbabel-wheel\n\n{}".format(e),
                 )
             return False
-        metadata = {
-            "name": mol.name,
-            "smiles": mol.smiles,
-            "charge": mol.charge,
-            "multiplicity": mol.multiplicity,
-            "method": method,
-            "comment": mol.comment,
-        }
+        mol.method = method
+        metadata = mol.xyz_metadata()
         if mol.gen_smiles:
-            metadata["gen_smiles"] = mol.gen_smiles
             metadata["gen_note"] = "Coords generated from gen_smiles (e.g. metal-swap hack); atoms may need manual edit before ORCA."
         coords_mod.write_xyz(out_path, atoms, metadata)
         mol.generated = True
         mol.gen_status = "ok"
         mol.gen_error = None
-        mol.method = method
         mol.xyz_path = os.path.relpath(out_path, self.app.project.root()).replace("\\", "/")
         self.app.mark_dirty()
         if interactive:
@@ -1251,11 +1343,13 @@ class MoleculesTab(ttk.Frame):
     def _import_paths(self, paths):
         """Shared batch importer: read each file (converting non-xyz formats), let
         the user pick one / several / all structures from a multi-record file
-        (once, or remembered for the rest of the batch), write XYZ_INI/<name>.xyz
-        per chosen structure, and add a Molecule. One refresh + status at the end."""
+        (once, or remembered for the rest of the batch), ask for the charges that no
+        file gives, write XYZ_INI/<name>.xyz per chosen structure, and add a Molecule.
+        One refresh + status at the end."""
         root = self.app.project.root()
         imported = 0
         errors = []
+        found = []                # type: List[_Found]
         remembered_spec = None    # raw index spec ("all", "0,2", "-1", ...) reused for the batch
         first_fname = None
         for path in paths:
@@ -1298,55 +1392,26 @@ class MoleculesTab(ttk.Frame):
             base = re.sub(r"[^A-Za-z0-9_.-]+", "_",
                           os.path.splitext(base_name)[0]) or "mol"
             multi = n > 1
+            comments = []
+            if path.lower().endswith(".xyz"):
+                try:
+                    comments = coords_mod.read_xyz_comments(path)
+                except OSError:
+                    pass
             for idx in indices:
                 atoms, meta = structs[idx]
                 if not atoms:
                     errors.append("{} [#{}]: structure has no atoms".format(base_name, idx))
                     continue
-                meta = dict(meta or {})   # copy so enriching doesn't touch shared structs
-                # Provenance: record the source file (and conformer, for multi-record
-                # files) so an imported molecule is always traceable from its Comment,
-                # even when the filename is just a deduped basename.
-                if not meta.get("comment"):
-                    meta["comment"] = imported_comment(base_name, idx, multi)
-                fname = self._unique_filename(imported_stem(base, idx, multi))
-                target = os.path.join(root, "XYZ_INI", fname + ".xyz")
-                # If the file being imported already IS the destination (launched
-                # from a folder whose XYZ_INI is the source), don't rewrite it —
-                # that would clobber the original and re-encode its comment.
-                in_place = (os.path.normcase(os.path.abspath(target))
-                            == os.path.normcase(os.path.abspath(path)))
-                try:
-                    if not in_place:
-                        coords_mod.write_xyz(target, atoms, meta or None)
-                except Exception as e:
-                    errors.append("{} [#{}]: write failed: {}".format(base_name, idx, e))
-                    continue
-                # If the stored name is just the SMILES (common for structures the
-                # app generated from SMILES), don't echo it in the Name column —
-                # use the filename; the SMILES still shows in its own column.
-                mname = meta.get("name")
-                if mname and mname == meta.get("smiles"):
-                    mname = None
-                self.app.project.molecules.append(Molecule(
-                    name=mname or fname,
-                    filename=fname,
-                    smiles=meta.get("smiles"),
-                    gen_smiles=meta.get("gen_smiles"),
-                    charge=int(meta.get("charge", 0) or 0),
-                    multiplicity=int(meta.get("multiplicity", 1) or 1),
-                    comment=meta.get("comment", "") or "",
-                    generated=True,
-                    gen_status="ok",
-                    method="imported",
-                    coords_locked=True,   # the imported .xyz is the original — don't let
-                                          # SMILES generation overwrite it (delete + re-add
-                                          # from SMILES if that's what you want instead).
-                    xyz_path=os.path.relpath(target, root).replace("\\", "/"),
-                ))
-                imported += 1
-                if first_fname is None:
-                    first_fname = fname
+                found.append(_Found(
+                    atoms, meta, comments[idx] if idx < len(comments) else "",
+                    stem=imported_stem(base, idx, multi),
+                    origin=imported_comment(base_name, idx, multi), source=path,
+                    label=base_name + (" #{}".format(idx) if multi else "")))
+        n_added, names, charges = self._add_structures(found, errors)
+        imported += n_added
+        if first_fname is None and names:
+            first_fname = names[0]
         if imported:
             self.app.mark_dirty()
             self.refresh()
@@ -1355,7 +1420,7 @@ class MoleculesTab(ttk.Frame):
                     self.tree.selection_set(first_fname)
                 except tk.TclError:
                     pass
-        msg = "Imported {} molecule(s).".format(imported)
+        msg = "Imported {} molecule(s).".format(imported) + charges
         if errors:
             msg += " {} failed.".format(len(errors))
         self.app.set_status(msg)
@@ -1364,6 +1429,80 @@ class MoleculesTab(ttk.Frame):
             messagebox.showwarning(
                 "Import finished with errors",
                 "Imported {} file(s). These could not be imported:\n\n{}".format(imported, shown))
+
+    def _add_structures(self, found, errors):
+        # type: (List[_Found], list) -> tuple
+        """Add structures read from files or the clipboard as molecules, with the
+        charge from where it is given and a question where it is not. Returns
+        (how many, their file names, what to say about the charges)."""
+        species = [species_mod.charge_and_multiplicity(f.atoms, f.info) for f in found]
+        asked = [i for i, (q, _m, _src) in enumerate(species) if q is None]
+        if asked:
+            one = len(asked) == 1
+            answers = charge_dialog.ask_charges(
+                self, [{"name": found[i].label, "atoms": found[i].atoms,
+                        "note": found[i].comment} for i in asked],
+                "Charge not given",
+                "{} not say which charge {} and there is no SMILES to read it from. Please "
+                "enter it here. A structure left empty is marked with ? in the list and is "
+                "not built until it has a charge.".format(
+                    "This file does" if one else "These files do",
+                    "the structure has," if one else "the structures have,"))
+            for i, (q, m) in zip(asked, answers):
+                species[i] = (q, m if q is not None else species[i][1], "user")
+        root = self.app.project.root()
+        names, unknown, read = [], 0, 0
+        for f, (charge, mult, _src) in zip(found, species):
+            fname = self._unique_filename(f.stem or self._next_numeric_filename())
+            target = os.path.join(root, "XYZ_INI", fname + ".xyz")
+            info = f.info
+            # If the stored name is just the SMILES (common for structures the app
+            # generated from SMILES), don't echo it in the Name column; the SMILES
+            # still shows in its own column.
+            name = info.get("name")
+            if name and name == info.get("smiles"):
+                name = None
+            mol = Molecule(
+                name=str(name or fname),
+                filename=fname,
+                smiles=info.get("smiles"),
+                gen_smiles=info.get("gen_smiles"),
+                charge=charge if charge is not None else 0,
+                multiplicity=mult,
+                charge_unknown=charge is None,
+                # Where it came from, unless the file has a comment of its own.
+                comment=str(info.get("comment") or f.origin),
+                generated=True,
+                gen_status="ok",
+                method="imported",
+                coords_locked=True,   # the imported .xyz is the original: SMILES
+                                      # generation must not overwrite it
+                xyz_path=os.path.relpath(target, root).replace("\\", "/"),
+            )
+            # A file that is already where it would be copied to (a project started
+            # in the folder whose XYZ_INI it is) stays as it is.
+            in_place = bool(f.source) and (os.path.normcase(os.path.abspath(target))
+                                           == os.path.normcase(os.path.abspath(f.source)))
+            if not in_place:
+                meta = dict(info)
+                meta.pop("charge", None)
+                meta.pop("multiplicity", None)
+                meta.update(mol.xyz_metadata())
+                try:
+                    coords_mod.write_xyz(target, f.atoms, meta)
+                except Exception as e:
+                    errors.append("{}: write failed: {}".format(f.label, e))
+                    continue
+            self.app.project.molecules.append(mol)
+            names.append(fname)
+            unknown += charge is None
+            read += f.charge_from_text
+        say = ""
+        if read:
+            say += " Charge of {} read from the text of the comment line.".format(read)
+        if unknown:
+            say += " {} without a charge (marked with ?).".format(unknown)
+        return len(names), names, say
 
     def _unique_filename(self, base):
         """A molecule filename not already used in the project (base, base_2, ...)."""
@@ -1377,6 +1516,8 @@ class MoleculesTab(ttk.Frame):
     def _update_preview(self, mol):
         # Keep the structure depiction in sync with the previewed molecule.
         self._update_depiction(mol.smiles or "")
+        if not mol.smiles and mol.outdated_smiles:
+            self.depict_label.configure(text="(the old SMILES no longer fits the geometry)")
         if mol.gen_status == "failed":
             err = mol.gen_error or "(no error message recorded)"
             self._set_preview(
@@ -1402,12 +1543,7 @@ class MoleculesTab(ttk.Frame):
         except IOError as e:
             text = "(failed to read XYZ: {})".format(e)
         if mol.coords_locked:
-            note = ("# locked coordinates — this .xyz is authoritative (SMILES generation "
-                    "is disabled for this entry)")
-            if (mol.smiles or "").strip():
-                note += ("\n# NOTE: the recorded SMILES is reference only and may not match "
-                         "these coordinates")
-            text = note + "\n" + text
+            text = "# kept as they are (not made from the SMILES again)\n" + text
         self._set_preview(text)
 
     def _set_preview(self, text):
@@ -1536,54 +1672,167 @@ class MoleculesTab(ttk.Frame):
         else:
             self._prerendering = False
 
-    # -------- open in Avogadro --------
+    # ------------------------------------------------- geometry: edit, draw, view
 
     def _on_double_click(self, event):
-        row = self.tree.identify_row(event.y)
-        if not row:
+        if self.tree.identify_column(event.x) == self._lock_col_id:
+            return None
+        mol = self.app.project.molecule_by_filename(self.tree.identify_row(event.y))
+        if mol is not None:
+            self.open_geometry(mol)
+        return "break"
+
+    def _geometry_editor(self):
+        # type: () -> Optional[str]
+        """The program for the round trip, or None if none is set up on this
+        machine that can save an edited geometry (the gateway has molden only)."""
+        for key, as_editor in (("editor_3d_path", True), ("avogadro_path", True),
+                               ("viewer_3d_path", False)):
+            program = extprog_mod.strip_path_quotes(config_mod.get(key, "") or "")
+            if program and (os.path.isfile(program) or _on_path(program)) and \
+                    roundtrip_mod.can_edit_geometry(program, as_editor):
+                return program
+        return None
+
+    def open_geometry(self, mol):
+        # type: (Molecule) -> None
+        """Open a molecule in the 3D editor; what is saved there comes back by itself
+        (ui/geometry_trip.py). Without coordinates the editor opens so that the
+        geometry can be drawn. View-only for a locked molecule, and where no
+        program is set that can save a geometry back."""
+        has_xyz = bool(mol.generated and mol.xyz_path)
+        if getattr(mol, "locked", False):
+            if has_xyz:
+                self._view_geometry(mol)
+                self.app.set_status("'{}' is locked, so it was opened to view only. Ctrl+L "
+                                    "unlocks it.".format(mol.filename))
+            else:
+                messagebox.showinfo("Locked", "'{}' is locked. Unlock it with Ctrl+L to give "
+                                              "it a geometry.".format(mol.filename))
             return
-        mol = self.app.project.molecule_by_filename(row)
-        if mol is None:
+        if self.trips.running(mol):
+            self.trips.flash(mol)
+            self.app.set_status("'{}' is already open in {}.".format(
+                mol.filename, self.trips.of(mol).editor))
             return
-        if not mol.generated or not mol.xyz_path:
-            messagebox.showinfo(
-                "No coordinates",
-                "'{}' has no generated XYZ yet. Generate coordinates first "
-                "(select it and press Ctrl+Enter, or click Generate XYZ).".format(mol.name),
-            )
+        program = self._geometry_editor()
+        if program is None:
+            if has_xyz:
+                self._view_geometry(mol)
+                self.app.set_status("Opened to view only: no 3D editor is set under "
+                                    "Settings > External programs.")
+            else:
+                messagebox.showinfo(
+                    "No coordinates",
+                    "'{}' has no coordinates yet.\n\nGenerate them from a SMILES (Ctrl+Enter), "
+                    "or set MoloM or Avogadro as 3D editor under Settings > External programs "
+                    "to draw the molecule there.".format(mol.filename))
             return
-        # Double-click = VIEW only (read-only). The geometry EDIT round-trip is on the
-        # right-click menu so a plain double-click never pops the reload dialog.
-        self._view_geometry(mol)
+        path = self._abs_xyz(mol) if has_xyz else self._file_to_draw_in(mol, program)
+        if path is None:
+            return
+        if not os.path.isfile(path):
+            messagebox.showerror("File missing", "File not found:\n{}".format(path))
+            return
+        try:
+            self.trips.begin(mol, path, program)
+        except Exception as e:
+            messagebox.showerror("Launch failed",
+                                 "Could not start the 3D editor:\n{}\n\n{}".format(program, e))
+
+    def _file_to_draw_in(self, mol, program):
+        # type: (Molecule, str) -> Optional[str]
+        """The .xyz for a molecule without coordinates: made from its SMILES if
+        it has one, else an empty one. None if the user says no."""
+        if (mol.gen_smiles or mol.smiles or "").strip():
+            if self._generate_one(mol, interactive=False):
+                self.refresh()
+                return self._abs_xyz(mol)
+            self._refresh_row(mol)
+            if not messagebox.askyesno(
+                    "No coordinates",
+                    "No coordinates could be made from the SMILES of '{}':\n{}\n\nOpen {} with "
+                    "an empty file and draw the molecule there?".format(
+                        mol.filename, mol.gen_error or "", roundtrip_mod.friendly_name(program))):
+                return None
+        folder = os.path.join(self.app.project.root(), "XYZ_INI")
+        path, i = os.path.join(folder, mol.filename + ".xyz"), 2
+        while os.path.exists(path):
+            # Left behind by a molecule that was removed: not ours to empty.
+            path, i = os.path.join(folder, "{}_{}.xyz".format(mol.filename, i)), i + 1
+        try:
+            roundtrip_mod.write_empty_xyz(path)
+        except OSError as e:
+            messagebox.showerror("Cannot write", "Could not write {}:\n{}".format(path, e))
+            return None
+        return path
+
+    def geometry_changed(self, mol, file_info=None):
+        # type: (Molecule, Optional[dict]) -> None
+        """A new geometry, charge or SMILES of `mol` came from outside the form.
+        `file_info`: an editor has just written the file; its comment line is
+        replaced, and this is what else belongs into it."""
+        self._write_comment(mol, file_info)
+        self.app.mark_dirty()
+        self._refresh_row(mol)
+        if self._focus_filename == mol.filename:
+            self._populate_form_from(mol)
+            self._update_preview(mol)
+            self._refresh_lock_form_state()
+
+    def ask_charge(self, mol):
+        # type: (Molecule) -> bool
+        """Ask for charge and multiplicity of one molecule. False if cancelled."""
+        atoms = self._atoms_of(mol)
+        (charge, mult), = charge_dialog.ask_charges(
+            self, [{"name": mol.name or mol.filename, "atoms": atoms, "note": mol.comment,
+                    "charge": None if mol.charge_unknown else mol.charge}],
+            "Charge of {}".format(mol.filename),
+            "Charge and multiplicity of the new geometry. The multiplicity follows the number "
+            "of electrons until you type one.", later="Cancel")
+        if charge is None:
+            return False
+        mol.charge, mol.multiplicity, mol.charge_unknown = charge, mult, False
+        geometry_edit.settle(mol, atoms)
+        self.geometry_changed(mol)
+        return True
 
     def _on_row_right_click(self, event):
-        """Row context menu: view / edit geometry, and edit the 2D structure. The edit
-        round-trips live here (not on double-click) so browsing rows stays friction-free."""
+        """Row context menu: edit / view the geometry, edit the 2D structure."""
         row = self.tree.identify_row(event.y)
         if row and row not in self.tree.selection():
             self.tree.selection_set(row)
         mol = self.app.project.molecule_by_filename(row) if row else None
-        menu = tk.Menu(self, tearoff=0)
-        has_xyz = bool(mol and mol.generated and mol.xyz_path)
-        menu.add_command(label="View geometry (3D)",
-                         state=tk.NORMAL if has_xyz else tk.DISABLED,
-                         command=lambda: mol and self._view_geometry(mol))
-        menu.add_command(label="Edit geometry (round-trip)...",
-                         state=tk.NORMAL if has_xyz else tk.DISABLED,
-                         command=lambda: mol and self._edit_geometry(mol))
-        menu.add_separator()
-        menu.add_command(label="Edit 2D structure (round-trip)...",
-                         state=tk.NORMAL if mol is not None else tk.DISABLED,
-                         command=self.on_edit_smiles_external)
+        menu = self._row_menu(mol)
         # Defer grab_release to <Unmap> so the menu dismisses on click-away (on X11
         # releasing it right after tk_popup leaves it posted-but-ungrabbed).
         menu.bind("<Unmap>", lambda _e, m=menu: m.grab_release(), add="+")
         menu.tk_popup(event.x_root, event.y_root)
 
+    def _row_menu(self, mol):
+        # type: (Optional[Molecule]) -> tk.Menu
+        menu = tk.Menu(self, tearoff=0)
+        has_xyz = bool(mol and mol.generated and mol.xyz_path)
+        free = mol is not None and not getattr(mol, "locked", False)
+        program = self._geometry_editor()
+        name = roundtrip_mod.friendly_name(program) if program else "a 3D editor"
+        menu.add_command(label="{} geometry in {}".format("Edit" if has_xyz or not mol else "Draw",
+                                                          name),
+                         state=tk.NORMAL if free and program else tk.DISABLED,
+                         command=lambda: self.open_geometry(mol))
+        menu.add_command(label="View geometry only (3D)",
+                         state=tk.NORMAL if has_xyz else tk.DISABLED,
+                         command=lambda: self._view_geometry(mol))
+        menu.add_separator()
+        menu.add_command(label="Edit 2D structure (round-trip)...",
+                         state=tk.NORMAL if mol is not None else tk.DISABLED,
+                         command=self.on_edit_smiles_external)
+        return menu
+
     def _view_geometry(self, mol):
         # type: (Molecule) -> None
-        """Open the molecule's .xyz read-only in the configured 3D viewer (or the
-        gateway path dialog / molden fallback)."""
+        """Open the molecule's .xyz in the configured 3D viewer (or the gateway path
+        dialog / molden fallback). Nothing saved there comes back."""
         open_xyz_3d(self, self.app, mol.xyz_path)
 
     # -------------------------------------------------- SMILES round-trip (2D editor)
@@ -1614,7 +1863,7 @@ class MoleculesTab(ttk.Frame):
             messagebox.showerror("Bad SMILES", str(e))
             return
         try:
-            subprocess.Popen([editor, molpath], **procs.hidden())
+            starting_mod.start(self.app, [editor, molpath], label=target.filename)
         except Exception as e:
             messagebox.showerror("Launch failed",
                                  "Could not launch the 2D editor:\n{}\n\n{}".format(editor, e))
@@ -1690,88 +1939,18 @@ class MoleculesTab(ttk.Frame):
         # Setting the var runs _on_field_change: updates the molecule/draft, redraws the
         # depiction, invalidates a generated geometry (-> pending), and (draft/fresh row)
         # re-fills charge/mult.
+        target = self._current_target()
+        before = coords_mod.smiles_charge_and_mult(old) if old else (None, None)
+        follows = target is not None and (target.charge, target.multiplicity) == before
         self.smiles_var.set(new_smiles)
-        self.app.set_status("Imported edited SMILES: {}".format(new_smiles))
-        return True
-
-    # ------------------------------------------------- geometry round-trip (3D editor)
-
-    def _edit_geometry(self, mol):
-        # type: (Molecule) -> None
-        """Molecules-tab geometry round-trip: open the .xyz in the LOCAL 3D editor, then
-        Reload re-reads the file it saved. Falls back to the read-only viewer (OpenXyzDialog
-        / molden) when no local 3D editor is set (e.g. the gateway)."""
-        abs_xyz = mol.xyz_path
-        if not os.path.isabs(abs_xyz):
-            abs_xyz = os.path.join(self.app.project.root(), abs_xyz)
-        if not os.path.isfile(abs_xyz):
-            messagebox.showerror("File missing", "File not found:\n{}".format(abs_xyz))
-            return
-        avo = extprog_mod.program_path("editor_3d_path")
-        if not (avo and (os.path.isfile(avo) or _on_path(avo))):
-            # No local 3D editor to round-trip with — just view it (gateway dialog / molden).
-            open_xyz_3d(self, self.app, mol.xyz_path)
-            return
-        try:
-            subprocess.Popen([avo, abs_xyz], **procs.hidden())
-        except Exception as e:
-            messagebox.showerror("Launch failed",
-                                 "Could not launch the 3D editor:\n{}\n\n{}".format(avo, e))
-            return
-        EditRoundtripDialog(
-            self,
-            title="Edit geometry (round-trip)",
-            message=("Editing the geometry of '{}' in your 3D editor.\n\n"
-                     "In the editor: adjust the geometry, then Save so it overwrites the .xyz "
-                     "(in Avogadro, if it asks, choose Save/Export to the same file). Come back "
-                     "and click Reload to pull the changes into the app - you can reload as many "
-                     "times as you like.\n\nFile:\n{}".format(mol.filename, abs_xyz)),
-            action_label="Reload geometry",
-            on_action=lambda: self._reload_geometry(mol, abs_xyz),
-            keep_open=True)
-
-    def _reload_geometry(self, mol, abs_xyz):
-        # type: (Molecule, str) -> bool
-        """Re-read the (Avogadro-saved) .xyz. The geometry is already on disk, so this
-        refreshes the preview and locks the coords (a hand-edited geometry shouldn't be
-        clobbered by SMILES regeneration). Returns True but keeps the dialog open."""
-        try:
-            atoms, _meta = coords_mod.read_xyz(abs_xyz)
-        except Exception as e:
-            messagebox.showerror("Reload failed", "Could not read the .xyz:\n{}".format(e),
-                                 parent=self)
-            return False
-        if not atoms:
-            messagebox.showwarning("Empty", "The .xyz has no atoms - not reloaded.", parent=self)
-            return False
-        mol.generated = True
-        mol.gen_status = "ok"
-        mol.gen_error = None
-        first_edit = not mol.coords_locked
-        if first_edit:
-            mol.coords_locked = True   # hand-edited geometry is now authoritative
-            note = "geometry hand-edited in the 3D editor"
-            mol.comment = (mol.comment + "; " + note) if mol.comment else note
-        # A hand-edited geometry can drift from the recorded SMILES; we can't reliably
-        # re-derive SMILES from coordinates, so flag it (and the locked-coords preview
-        # note repeats the caveat). Warn once per molecule, only if a SMILES is set.
-        stale = bool((mol.smiles or "").strip())
-        if stale and mol.filename not in self._geom_edit_warned:
-            self._geom_edit_warned.add(mol.filename)
-            messagebox.showinfo(
-                "Geometry updated",
-                "The 3D geometry of '{}' is now the hand-edited one (locked; ORCA uses it "
-                "directly).\n\nHeads-up: its recorded SMILES\n  {}\nmay no longer match the "
-                "edited structure. SMILES can't be reliably re-derived from coordinates, so "
-                "it's kept for reference only - update it via 'Edit 2D structure' if needed."
-                .format(mol.filename, mol.smiles), parent=self)
-        self.app.mark_dirty()
-        self._update_row(mol)
-        if self._focus_filename == mol.filename:
-            self._update_preview(mol)
-        self.app.set_status(
-            "Reloaded geometry for '{}' ({} atoms).{}".format(
-                mol.filename, len(atoms), " SMILES may no longer match." if stale else ""))
+        note = ""
+        after = coords_mod.smiles_charge_and_mult(new_smiles)
+        if follows and after[0] is not None and after != before:
+            # Charge and multiplicity were those of the old SMILES, not typed in.
+            self.charge_var.set(str(after[0]))
+            self.mult_var.set(str(after[1]))
+            note = " Charge {}, multiplicity {}.".format(*after)
+        self.app.set_status("Imported edited SMILES: {}.{}".format(new_smiles, note))
         return True
 
     def on_add_by_name(self):
@@ -1806,8 +1985,8 @@ class MoleculesTab(ttk.Frame):
             clip = self.clipboard_get()
         except tk.TclError:
             clip = ""
-        frames = coords_mod.parse_xyz_frames_text(clip)
-        usable = [(atoms, meta) for atoms, meta in frames if atoms]
+        usable = [(atoms, meta, comment) for (atoms, meta), comment in zip(
+            coords_mod.parse_xyz_frames_text(clip), coords_mod.xyz_comments(clip)) if atoms]
         if usable:
             self._add_xyz_structures(usable)
             return
@@ -1818,41 +1997,17 @@ class MoleculesTab(ttk.Frame):
         """Add XYZ frames (from a pasted file string) as imported, coords-locked
         molecules — same treatment as Import files, but the source is the clipboard.
         A single geometry adds one molecule; a multi-frame paste adds one per frame."""
-        root = self.app.project.root()
         multi = len(frames) > 1
-        added = []
-        for idx, (atoms, meta) in enumerate(frames):
-            if not atoms:
-                continue
-            meta = dict(meta or {})
-            if not meta.get("comment"):
-                meta["comment"] = "pasted from clipboard" + (
-                    " (frame {})".format(idx) if multi else "")
-            fname = self._unique_filename(self._next_numeric_filename())
-            target = os.path.join(root, "XYZ_INI", fname + ".xyz")
-            try:
-                coords_mod.write_xyz(target, atoms, meta or None)
-            except Exception as e:
-                messagebox.showerror("Paste XYZ", "Could not write '{}': {}".format(fname, e))
-                continue
-            mname = meta.get("name")
-            if mname and mname == meta.get("smiles"):
-                mname = None
-            self.app.project.molecules.append(Molecule(
-                name=mname or fname,
-                filename=fname,
-                smiles=meta.get("smiles"),
-                gen_smiles=meta.get("gen_smiles"),
-                charge=int(meta.get("charge", 0) or 0),
-                multiplicity=int(meta.get("multiplicity", 1) or 1),
-                comment=meta.get("comment", "") or "",
-                generated=True,
-                gen_status="ok",
-                method="imported",
-                coords_locked=True,
-                xyz_path=os.path.relpath(target, root).replace("\\", "/"),
-            ))
-            added.append(fname)
+        found, errors = [], []
+        for idx, (atoms, meta, comment) in enumerate(frames):
+            if atoms:
+                tail = " (frame {})".format(idx) if multi else ""
+                found.append(_Found(atoms, meta, comment, stem=None,
+                                    origin="pasted from clipboard" + tail,
+                                    label="from the clipboard" + tail))
+        _n, added, charges = self._add_structures(found, errors)
+        if errors:
+            messagebox.showerror("Paste XYZ", "\n".join(errors))
         if added:
             self.app.mark_dirty()
             self.refresh()
@@ -1862,8 +2017,8 @@ class MoleculesTab(ttk.Frame):
             except tk.TclError:
                 pass
             self.app.set_status(
-                "Added {} structure(s) from clipboard XYZ ({} atoms).".format(
-                    len(added), len(frames[0][0])))
+                "Added {} structure(s) from clipboard XYZ ({} atoms).{}".format(
+                    len(added), len(frames[0][0]), charges))
         else:
             self.app.set_status("Clipboard XYZ had no usable atoms.")
 
@@ -1889,6 +2044,7 @@ class MoleculesTab(ttk.Frame):
                 smiles=smiles,
                 charge=charge if charge is not None else 0,
                 multiplicity=mult if mult is not None else 1,
+                charge_unknown=charge is None,
             ))
             added.append(fname)
         return added
@@ -1936,24 +2092,21 @@ _CHEMDRAW_CANDIDATES = [
 
 
 class EditRoundtripDialog(tk.Toplevel):
-    """Non-modal 'edit then re-import' handshake for the external-editor round-trips.
+    """Non-modal 'edit, then import' handshake for the 2D editor (ChemDraw ...).
 
-    Shows instructions while the external editor (ChemDraw / Avogadro) is open, with an
-    action button (Import / Reload) that runs `on_action` — which returns True on success.
-    Non-modal so the app and the editor coexist; `keep_open` leaves it up after a
-    successful action so a geometry edit can be reloaded repeatedly."""
+    Shows instructions while the editor is open; the button runs `on_action`,
+    which returns True when the window can close. The 3D round trip needs no
+    window: see ui/geometry_trip.py."""
 
-    def __init__(self, parent, title, message, action_label, on_action, keep_open=False):
+    def __init__(self, parent, title, message, action_label, on_action):
         super().__init__(parent)
         self.title(title)
         self._on_action = on_action
-        self._keep_open = keep_open
         ttk.Label(self, text=message, justify=tk.LEFT, wraplength=460).pack(
             side=tk.TOP, fill=tk.X, padx=16, pady=(14, 8))
         btns = ttk.Frame(self)
         btns.pack(side=tk.BOTTOM, fill=tk.X, padx=16, pady=(0, 12))
-        ttk.Button(btns, text="Cancel" if not keep_open else "Done",
-                   command=self.destroy).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=4)
         ttk.Button(btns, text=action_label, command=self._do).pack(side=tk.RIGHT, padx=4)
         self.bind("<Escape>", lambda e: self.destroy())
         fit_to_content(self)
@@ -1969,7 +2122,7 @@ class EditRoundtripDialog(tk.Toplevel):
         except Exception as e:
             messagebox.showerror("Failed", str(e), parent=self)
             return
-        if ok and not self._keep_open:
+        if ok:
             self.destroy()
 
 
@@ -2021,7 +2174,8 @@ def open_xyz_3d(parent, app, xyz_path, slot="viewer_3d_path"):
     viewer = extprog_mod.program_path(slot)
     if viewer and (os.path.isfile(viewer) or _on_path(viewer)):
         try:
-            subprocess.Popen([viewer, abs_xyz], **procs.hidden())
+            starting_mod.start(app, [viewer, abs_xyz], env=molom_link.plain_env(),
+                               label=os.path.basename(abs_xyz))
             app.set_status("Opened {} in the external viewer.".format(os.path.basename(abs_xyz)))
             return
         except Exception as e:
@@ -2064,9 +2218,9 @@ def define_geom_in_molom(parent, app, xyz_path, on_spec, slot="editor_3d_path"):
     scratch = tempfile.mkdtemp(prefix="orca_wb_geomspec_")
     target = molom_link.request_path(scratch)
     try:
-        child = subprocess.Popen([program, abs_xyz],
-                                 env=molom_link.launch_env(target),
-                                 **procs.hidden())
+        child = starting_mod.start(app, [program, abs_xyz],
+                                   env=molom_link.launch_env(target),
+                                   label=os.path.basename(abs_xyz))
     except Exception as exc:
         messagebox.showerror("Launch failed",
                              "Could not launch:\n{}\n\n{}".format(program,
@@ -2135,10 +2289,8 @@ class OpenXyzDialog(tk.Toplevel):
         b_molden.pack(side=tk.LEFT, padx=4)
         ttk.Button(btns, text="Avogadro is on THIS machine...",
                    command=self._set_local).pack(side=tk.LEFT, padx=4)
-        tip(b_molden, "First attempt: launch molden on the gateway via "
-                      "`module load molden && molden <file>`, displayed over X-forwarding. "
-                      "Needs the molden module (module avail molden) and a working X session "
-                      "(MobaXterm provides one). Linux/gateway only.")
+        tip(b_molden, "Open the file in molden on the gateway. This needs the molden module "
+                      "and a remote desktop.")
 
         self.bind("<Escape>", lambda e: self.destroy())
         make_modal(self, parent)
@@ -2159,7 +2311,8 @@ class OpenXyzDialog(tk.Toplevel):
         if dlg.result:
             self.destroy()
             try:
-                subprocess.Popen([dlg.result, self._xyz_path], **procs.hidden())
+                starting_mod.start(None, [dlg.result, self._xyz_path],
+                                   env=molom_link.plain_env())
             except Exception as e:
                 messagebox.showerror("Launch failed", str(e))
 

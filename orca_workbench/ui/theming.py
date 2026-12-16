@@ -128,6 +128,7 @@ def apply_skin(root, skin_id):
     #    the pristine native theme untouched.
     if base:
         _style_ttk(style, skin)
+    style_notes(style, skin)
     _apply_base_metrics(style, root)
 
     # 3) Seed the option database for widgets created later (dialogs, dropdowns).
@@ -211,6 +212,30 @@ def _style_ttk(style, s):
                     bordercolor=border, arrowcolor=fg)
     style.configure("TProgressbar", background=accent, troughcolor=surf,
                     bordercolor=border)
+
+
+def _is_dark(color):
+    """Is '#rrggbb' a dark colour? (False for names and anything else.)"""
+    c = str(color or "")
+    if len(c) != 7 or not c.startswith("#"):
+        return False
+    try:
+        r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5))
+    except ValueError:
+        return False
+    return 0.299 * r + 0.587 * g + 0.114 * b < 128
+
+
+def style_notes(style, skin=None):
+    """Label styles for the small print, readable on the skin's window colour
+    (no skin: the native look). "Attention.TLabel" is for what needs a look, such
+    as an unknown charge; "Muted.TLabel" for hints. A fixed grey instead of the
+    latter cannot be read on the dark skins."""
+    skin = skin or {}
+    own = bool(skin.get("ttk_base"))
+    dark = own and _is_dark(skin.get("window"))
+    style.configure("Attention.TLabel", foreground="#ffb454" if dark else "#a03c00")
+    style.configure("Muted.TLabel", foreground=skin["muted"] if own else "#666666")
 
 
 def _apply_base_metrics(style, root):

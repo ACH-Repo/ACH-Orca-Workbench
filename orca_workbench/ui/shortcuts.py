@@ -390,13 +390,13 @@ def _text_word_select(event, direction):
 
 # ------------------------------------------------------------- tree shift-select
 
-def bind_mousewheel(widget, canvas):
-    # type: (tk.Widget, tk.Canvas) -> None
+def bind_mousewheel(widget, canvas, skip=()):
+    # type: (tk.Widget, tk.Canvas, tuple) -> None
     """Make the mouse wheel scroll `canvas` when the pointer is over `widget` or any
     descendant. Binds the whole subtree because Tk wheel events don't bubble to
     parents, and handles both <MouseWheel> (Windows/macOS) and <Button-4>/<Button-5>
     (X11 / the ThinLinc gateway) — so scrolling works over the entire area, not just
-    on the scrollbar."""
+    on the scrollbar. Widgets of the classes in `skip` keep their own wheel."""
     def _on(ev):
         num = getattr(ev, "num", 0)
         if num == 4:
@@ -409,6 +409,8 @@ def bind_mousewheel(widget, canvas):
         return "break"
 
     def _apply(w):
+        if skip and isinstance(w, skip):
+            return
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             w.bind(seq, _on)
         for ch in w.winfo_children():

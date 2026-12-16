@@ -45,7 +45,8 @@ def read_geometry(project, fname, cache):
     atoms = frames[0][0]
     cache[fname] = {"symbols": [a[0] for a in atoms],
                     "coords": np.array([[a[1], a[2], a[3]] for a in atoms], dtype=float),
-                    "charge": m.charge, "mult": m.multiplicity}
+                    "charge": m.charge, "mult": m.multiplicity,
+                    "unknown": m.charge_unknown}
     return cache[fname]
 
 
@@ -96,10 +97,13 @@ class GeometryBackend(object):
                     .format(na, nb, worst[0]))
         return None
 
-    def _emit(self, name, syms, xyz, q, mult, note, node_id):
-        self.cache[name] = {"symbols": syms, "coords": xyz, "charge": q, "mult": mult}
+    def _emit(self, name, syms, xyz, q, mult, note, node_id, unknown=False):
+        # unknown: a molecule it was made from has no charge yet, so neither has this.
+        self.cache[name] = {"symbols": syms, "coords": xyz, "charge": q, "mult": mult,
+                            "unknown": unknown}
         self.pending.append({"fname": name, "symbols": syms, "coords": xyz, "charge": q,
-                             "mult": mult, "note": note, "node_id": node_id})
+                             "mult": mult, "note": note, "node_id": node_id,
+                             "unknown": unknown})
         return name
 
     def __call__(self, node, streams):
@@ -124,7 +128,8 @@ class GeometryBackend(object):
                     continue
                 out.append(self._emit("{}_tf{}".format(nm, node.id[:4]),
                                       list(g["symbols"]), xyz, g["charge"], g["mult"],
-                                      "Transform of {}: {}".format(nm, note_ops), node.id))
+                                      "Transform of {}: {}".format(nm, note_ops), node.id,
+                                      bool(g.get("unknown"))))
             return out
         # combine
         mode = node.config.get("mode", "merge")
@@ -154,13 +159,14 @@ class GeometryBackend(object):
             syms, xyz = transform_mod.combine(frags)
             q = sum(g["charge"] for g in geoms)
             mult = sum(g["mult"] - 1 for g in geoms) + 1
+            unknown = any(g.get("unknown") for g in geoms)
             if node.config.get("charge") is not None:
-                q = int(node.config["charge"])
+                q, unknown = int(node.config["charge"]), False
             if node.config.get("mult") is not None:
                 mult = int(node.config["mult"])
             name = base if len(rows) == 1 else "{}_{:02d}".format(base, i)
             out.append(self._emit("{}_cb{}".format(name, node.id[:4]), syms, xyz, q, mult,
-                                  "Combined from: " + " + ".join(row), node.id))
+                                  "Combined from: " + " + ".join(row), node.id, unknown))
         return out
 
 
@@ -198,8 +204,10 @@ def flush_materialisations(project, pending, needed=None):
         c = it["coords"]
         atoms = [(it["symbols"][k], float(c[k][0]), float(c[k][1]), float(c[k][2]))
                  for k in range(len(it["symbols"]))]
-        coords_mod.write_xyz(os.path.join(root, xyz_rel), atoms,
-                             {"name": fname, "comment": it["note"]})
+        meta = {"name": fname, "comment": it["note"]}
+        if not it.get("unknown"):
+            meta.update(charge=it["charge"], multiplicity=it["mult"])
+        coords_mod.write_xyz(os.path.join(root, xyz_rel), atoms, meta)
         wanted = needed is None or fname in needed or fname in used_by_calc
         if not wanted:
             # An intermediate: keep the file, drop any stale row for it.
@@ -211,10 +219,11 @@ def flush_materialisations(project, pending, needed=None):
                 name=fname, filename=fname, smiles=None, charge=it["charge"],
                 multiplicity=it["mult"], comment=it["note"], generated=True,
                 gen_status="ok", method="transform", coords_locked=True,
-                xyz_path=xyz_rel))
+                charge_unknown=bool(it.get("unknown")), xyz_path=xyz_rel))
         else:
             existing.charge = it["charge"]
             existing.multiplicity = it["mult"]
+            existing.charge_unknown = bool(it.get("unknown"))
             existing.comment = it["note"]
             existing.xyz_path = xyz_rel
             existing.coords_locked = True

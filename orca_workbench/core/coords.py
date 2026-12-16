@@ -611,6 +611,10 @@ SUPPORTED_IMPORT_FORMATS = [
     ("gzmat", "gzmat", "Gaussian Z-matrix"),
     ("mdl", "mdl", "MDL"),
 ]
+# Formats with a bond table that states every formal charge, so the molecule's
+# charge can be read from the file. (PDB, CIF, GRO ... leave it out, MOL2 only
+# has partial charges.)
+CHARGED_FORMATS = ("sdf", "sd", "mol", "mdl", "cml")
 _EXT_TO_OBABEL = {ext: fmt for ext, fmt, _ in SUPPORTED_IMPORT_FORMATS}
 
 # Hard cap on how long a single OpenBabel read may take before we give up. Some
@@ -762,8 +766,22 @@ def parse_xyz_frames_text(text):
     isn't XYZ — which lets callers use it to *detect* pasted coordinates. (A pasted
     SMILES list is rejected: its first line is an element/label token, not a bare
     count.)"""
-    lines = (text or "").split("\n")
     frames = []
+    for atoms, comment, _n in _iter_xyz_frames(text):
+        metadata = None
+        if comment.strip().startswith("{"):
+            try:
+                metadata = json.loads(comment)
+            except ValueError:
+                metadata = None
+        frames.append((atoms, metadata))
+    return frames
+
+
+def _iter_xyz_frames(text):
+    # type: (str) -> object
+    """Yield (atoms, comment line, atom count the header promises) per frame."""
+    lines = (text or "").split("\n")
     n_lines = len(lines)
     i = 0
     while i < n_lines:
@@ -785,15 +803,78 @@ def parse_xyz_frames_text(text):
                 atoms.append((parts[0], float(parts[1]), float(parts[2]), float(parts[3])))
             except ValueError:
                 continue
-        metadata = None
-        if comment.strip().startswith("{"):
-            try:
-                metadata = json.loads(comment)
-            except ValueError:
-                metadata = None
-        frames.append((atoms, metadata))
+        yield atoms, comment.strip("\r"), n
         i = i + 2 + n
-    return frames
+
+
+def xyz_comments(text):
+    # type: (str) -> List[str]
+    """The comment line of every frame of an .xyz text."""
+    return [c for _a, c, _n in _iter_xyz_frames(text)]
+
+
+def read_xyz_comments(path):
+    # type: (str) -> List[str]
+    """The comment line of every frame of an .xyz file."""
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        return xyz_comments(f.read())
+
+
+def read_complete_xyz(path):
+    # type: (str) -> Optional[Tuple[List[Atom], str]]
+    """(atoms, comment line) of the first frame, or None while the file is not
+    complete: another program may be in the middle of writing it."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for atoms, comment, n in _iter_xyz_frames(f.read()):
+                return (atoms, comment) if len(atoms) == n else None
+    except OSError:
+        pass
+    return None
+
+
+# What the app writes into the JSON string itself; any other key in it is
+# somebody else's note and is kept when the string is rewritten.
+XYZ_KEYS = ("name", "smiles", "gen_smiles", "gen_note", "charge", "multiplicity",
+            "method", "comment")
+
+
+def set_xyz_comment(path, metadata, keep_text=True):
+    # type: (str, dict, bool) -> bool
+    """Replace the comment line of a one-frame .xyz by `metadata` as JSON and
+    leave the coordinate lines exactly as they are. Returns whether the file
+    was changed. Keys the app does not know stay in the JSON, and so does a
+    plain-text comment (as `file_comment`) unless `keep_text` is False."""
+    with open(path, "r", encoding="utf-8", errors="replace", newline="") as f:
+        text = f.read()
+    if len(list(_iter_xyz_frames(text.replace("\r\n", "\n")))) != 1:
+        return False
+    end = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(end)
+    start = next(i for i, line in enumerate(lines) if line.strip())
+    old = lines[start + 1].strip() if start + 1 < len(lines) else ""
+    data = dict(metadata)
+    if old.startswith("{"):
+        try:
+            kept = json.loads(old)
+        except ValueError:
+            kept = None
+        if isinstance(kept, dict):
+            for key, value in kept.items():
+                if key not in XYZ_KEYS:
+                    data.setdefault(key, value)
+    elif old and keep_text:
+        data.setdefault("file_comment", old)
+    new = json.dumps(data)
+    if new == old:
+        return False
+    if start + 1 < len(lines):
+        lines[start + 1] = new
+    else:
+        lines.append(new)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(end.join(lines))
+    return True
 
 
 def _read_xyz_frames(path):
@@ -833,7 +914,11 @@ def _read_with_openbabel(path, fmt, timeout=IMPORT_READ_TIMEOUT_S):
     structs = []
     for s in data.get("structures", []):
         atoms = [(a[0], float(a[1]), float(a[2]), float(a[3])) for a in s.get("atoms", [])]
-        structs.append((atoms, _meta_from_title(s.get("name"), path)))
+        meta = _meta_from_title(s.get("name"), path)
+        if fmt.lower() in CHARGED_FORMATS and s.get("charge") is not None:
+            meta = dict(meta or {})
+            meta.setdefault("charge", s["charge"])
+        structs.append((atoms, meta))
     return structs, None
 
 
@@ -872,7 +957,11 @@ def _read_with_rdkit(path, fmt):
                 pos = conf.GetAtomPosition(atom.GetIdx())
                 atoms.append((atom.GetSymbol(), float(pos.x), float(pos.y), float(pos.z)))
             name = m.GetProp("_Name").strip() if m.HasProp("_Name") else ""
-            structs.append((atoms, _meta_from_title(name, path)))
+            meta = _meta_from_title(name, path)
+            if f in CHARGED_FORMATS:
+                meta = dict(meta or {})
+                meta.setdefault("charge", Chem.GetFormalCharge(m))
+            structs.append((atoms, meta))
         if not structs:
             return None, "RDKit found no 3D structures in {}".format(path)
         return structs, None
