@@ -42,6 +42,16 @@ def names(gui):
     return [m.filename for m in gui.project.molecules]
 
 
+def add_by_window(gui, tab, *recipes):
+    """Add... on the Calculations tab, with the molecules it preselects."""
+    from orca_workbench.ui.add_dialog import AddDialog
+    tab.on_add()
+    window, = gui.windows(AddDialog)
+    window._recipe_list.choose(recipes)
+    window.add()
+    gui.update()
+
+
 def ids(gui):
     return [c.id for c in gui.project.planned_calcs]
 
@@ -308,9 +318,8 @@ def test_undo_on_the_calculations_tab(gui):
 def test_submitting_cannot_be_undone(gui, monkeypatch):
     tab = on_tab(gui, "calculations_tab")
     add_molecule(gui, "000")
-    tab.on_add()
+    add_by_window(gui, tab, opt_recipe(gui))
     calc, = gui.project.planned_calcs
-    calc.recipe_name = opt_recipe(gui)
     tab._build_calcs([calc])
     assert calc.exported
     monkeypatch.setattr(slurm_runtime, "sbatch_available", lambda: True)
@@ -320,7 +329,7 @@ def test_submitting_cannot_be_undone(gui, monkeypatch):
     gui.app.on_undo()
     assert "1 calculation was submitted and cannot be undone" in said(gui)
     gui.app.on_undo()                                   # adding the row: still no
-    assert "Not undone (new calculation)" in said(gui)
+    assert "Not undone (adding '000' with" in said(gui)
     assert ids(gui) == [calc.id] and calc.job_id == "12"
 
 

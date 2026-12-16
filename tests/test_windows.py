@@ -41,7 +41,7 @@ def test_constraints_window_opens_and_saves(gui):
     from orca_workbench.ui.geomspec_dialog import GeomSpecDialog
     add_molecule(gui)
     calc = add_calc(gui)
-    gui.calculations._edit_geom_spec(calc)          # NameError before 1.8.0
+    gui.calculations._edit_geom_specs([calc])         # NameError before 1.8.0
     gui.update()
     windows = gui.windows(GeomSpecDialog)
     assert len(windows) == 1
@@ -145,7 +145,7 @@ def test_save_stays_in_reach_with_many_constraints(gui, monkeypatch):
     from orca_workbench.ui import modal
     from orca_workbench.ui.geomspec_dialog import GeomSpecDialog
     monkeypatch.setattr(modal, "room_for", lambda w: (0, 0, 1200, 700))
-    d = GeomSpecDialog(gui.root, [(a[0], a[1], a[2], a[3]) for a in WATER], None, lambda s: None)
+    d = GeomSpecDialog(gui.root, [("000", [tuple(a[:4]) for a in WATER], None)], lambda s: None)
     gui.update()
     small = d.winfo_reqheight()
     d._add_row("B", "0 1", "")

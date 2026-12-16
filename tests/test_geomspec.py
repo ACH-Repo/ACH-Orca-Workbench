@@ -350,3 +350,50 @@ def test_one_atom_is_unchanged_by_that():
     assert G.constraint_line({"type": "C", "atoms": [5]}) == "{ C 5 C }"
     assert G.validate({"constraints": [{"type": "C", "atoms": [5]}],
                        "scans": []}, n_atoms=10) == []
+
+
+# ------------------------------------------------------ several calculations
+
+D, A = ({"type": "D", "atoms": [0, 1, 2, 3], "value": 0.0}, {"type": "A", "atoms": [0, 1, 2]})
+
+
+def with_angle(v):
+    return {"constraints": [dict(D), dict(A, value=v)], "scans": []}
+
+
+def test_table_of_several_specs_and_back():
+    specs = [with_angle(115.0), with_angle(125.0), None, {"constraints": [dict(A)], "scans": []}]
+    rows, scans = G.to_table(specs)
+    assert [(r["type"], r["values"]) for r in rows] == [
+        ("D", [0.0, 0.0, G.ABSENT, G.ABSENT]), ("A", [115.0, 125.0, G.ABSENT, None])]
+    assert scans == []
+    assert G.from_table(rows, scans, specs) == specs
+    for r in rows:
+        r["values"] = [r["values"][0]] * 4
+    assert G.from_table(rows, [], specs) == [with_angle(115.0)] * 4
+
+
+def test_different_scans_are_kept():
+    scan = {"type": "B", "atoms": [0, 1], "start": 1.0, "end": 2.0, "steps": 5}
+    specs = [{"constraints": [], "scans": [scan]}, None]
+    rows, scans = G.to_table(specs)
+    assert scans is None
+    rows = [{"type": "D", "atoms": [0, 1, 2, 3], "values": [0.0, 0.0]}]
+    a, b = G.from_table(rows, scans, specs)
+    assert a["scans"] == [scan] and b["scans"] == []
+    assert G.from_table([], [scan], specs)[1]["scans"] == [scan]
+    assert G.from_table([], [], specs) == [None, None]
+
+
+def test_same_numbers_other_elements():
+    a, b = [("O", 0, 0, 0), ("C", 0, 0, 1)], [("O", 0, 0, 0), ("H", 0, 0, 1)]
+    assert G.other_elements([0, 1], [a, a]) == []
+    assert G.other_elements([0, 1], [a, b, a]) == [(0, "O C"), (1, "O H")]
+    assert G.other_elements([0, 2], [a, a + [("N", 1, 1, 1)]]) == [(0, "O ?"), (1, "O N")]
+
+
+def test_copied_lines():
+    assert G.read_lines("  { D 0 1 2 3 0 C }\n { A 0 1 2 120 C }\n")["constraints"] == [
+        dict(D), dict(A, value=120.0)]
+    assert G.read_lines("! Opt\n%geom\n Scan\n  B 0 1 = 1, 2, 5\n end\nend\n")["scans"]
+    assert G.read_lines("hello") is None and G.read_lines("{ B 0 * C }") is None

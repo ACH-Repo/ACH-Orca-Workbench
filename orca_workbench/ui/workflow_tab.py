@@ -620,8 +620,8 @@ class WorkflowTab(ttk.Frame):
                 "are shown for reference.")
             return
 
-        def _save(spec):
-            node.config["geom_spec"] = spec
+        def _save(specs):
+            node.config["geom_spec"] = specs[0]
             self.app.mark_dirty()
             self._build_config_panel()   # refresh the summary
 
@@ -629,12 +629,12 @@ class WorkflowTab(ttk.Frame):
         if vref and not _os.path.isabs(vref):
             vref = _os.path.join(self.app.project.root(), vref)
 
-        def _view():
+        def _view(_which):
             if vref:
                 from orca_workbench.ui.molecules_tab import open_xyz_3d
                 open_xyz_3d(self, self.app, vref)
 
-        GeomSpecDialog(self, atoms, node.config.get("geom_spec"), _save,
+        GeomSpecDialog(self, [(mols[0].filename, atoms, node.config.get("geom_spec"))], _save,
                        title="Optimize node: geometry constraints / scan (first molecule shown)",
                        view_xyz=(_view if vref else None))
 

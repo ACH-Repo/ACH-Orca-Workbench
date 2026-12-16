@@ -682,3 +682,79 @@ def minus(spec, base):
         have = {key(i) for i in known}
         out[name] = [i for i in items if key(i) not in have]
     return None if is_empty(out) else out
+
+
+# --------------------------------------------------------------------------
+# One set of constraints for several calculations
+# --------------------------------------------------------------------------
+
+ABSENT = "-"        # in a table of values: this calculation does not have the constraint
+
+
+def to_table(specs):
+    # type: (List[Optional[dict]]) -> tuple
+    """(rows, scans) for editing the specs of several calculations together. A row is
+    {"type", "atoms", "values"}, one value per calculation: a number or formula, None
+    for "as the starting geometry has it", or ABSENT. `scans` is the list they all
+    have, or None if they differ."""
+    rows = []
+    for i, spec in enumerate(specs):
+        for c in (spec or {}).get("constraints") or []:
+            key = (c.get("type"), _atoms(c))
+            row = next((r for r in rows if (r["type"], r["atoms"]) == key), None)
+            if row is None:
+                row = {"type": key[0], "atoms": key[1], "values": [ABSENT] * len(specs)}
+                rows.append(row)
+            value = c.get("value")
+            row["values"][i] = None if value == "" else value
+    scans = [scans_of(s) for s in specs]
+    return rows, (scans[0] if scans and all(s == scans[0] for s in scans) else None)
+
+
+def from_table(rows, scans, before):
+    # type: (List[dict], Optional[list], List[Optional[dict]]) -> List[Optional[dict]]
+    """The specs again, None for an empty one. With `scans` None, each calculation
+    keeps the scans it has in `before`."""
+    out = []
+    for i, old in enumerate(before):
+        cons = []
+        for r in rows:
+            value = r["values"][i]
+            if value == ABSENT:
+                continue
+            c = {"type": r["type"], "atoms": list(r["atoms"])}
+            if r["type"] != "C" and value not in (None, ""):
+                c["value"] = value
+            cons.append(c)
+        spec = {"constraints": cons,
+                "scans": [dict(s) for s in (scans_of(old) if scans is None else scans)]}
+        out.append(None if is_empty(spec) else spec)
+    return out
+
+
+def type_for(n_atoms):
+    # type: (int) -> Optional[str]
+    """What so many atoms can only mean: 2 a bond, 3 an angle, 4 a dihedral."""
+    return {2: "B", 3: "A", 4: "D"}.get(n_atoms)
+
+
+def other_elements(idxs, geometries):
+    # type: (List[int], List[list]) -> List[tuple]
+    """Where the same atom numbers are other elements than in the first geometry:
+    [(index of the geometry, "O C C H"), ...], the first one leading if there are any."""
+    def names(atoms):
+        return " ".join(atoms[i][0] if 0 <= i < len(atoms) else "?" for i in idxs)
+    all_names = [names(g) for g in geometries]
+    odd = [(i, n) for i, n in enumerate(all_names) if n != all_names[0]]
+    return [(0, all_names[0])] + odd if odd else []
+
+
+def read_lines(text):
+    # type: (str) -> Optional[dict]
+    """Constraints copied from anywhere: a whole input, its %geom block or only lines
+    like '{ D 0 1 2 3 180 C }'. None if there are none, or not only such."""
+    if not _GEOM.search(text or ""):
+        text = "%geom Constraints\n" + "\n".join(
+            "{" + m + "}" for m in _BRACED.findall(text or "")) + "\nend end"
+    spec, complete = read_spec(text)
+    return spec if complete and not is_empty(spec) else None

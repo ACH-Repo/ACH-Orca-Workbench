@@ -16,6 +16,7 @@ Merged from the former separate Calculations + Run tabs so a calc's whole state
 lives in one place.
 """
 
+import dataclasses
 import os
 import platform
 import subprocess
@@ -25,6 +26,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Dict, List, Optional, Tuple
 
+from orca_workbench.core import batch_add, calc_fields
 from orca_workbench.core import config as config_mod
 from orca_workbench.core import coords as coords_mod
 from orca_workbench.core import discovery as discovery_mod
@@ -45,6 +47,7 @@ from orca_workbench.core import workflow as wf_mod
 from orca_workbench.core.project import Molecule, PlannedCalc, new_calc_id
 from orca_workbench.ui import extprog as extprog_mod
 from orca_workbench.ui import notice, results_dialog
+from orca_workbench.ui.add_dialog import AddDialog
 from orca_workbench.ui.modal import make_modal
 from orca_workbench.ui.plot_window import LivePlotWindow
 from orca_workbench.ui.progress import ProgressDialog
@@ -53,6 +56,14 @@ from orca_workbench.ui.tooltip import tip
 
 # Sentinel job id for jobs run by the local runner (vs a numeric SLURM id).
 LOCAL_JOB = "local"
+
+# In a field of "Edit selected calculations": the selected ones do not agree.
+DIFFERENT = "(different)"
+ALWAYS = "(always)"     # no condition
+FIELD_NAMES = {"molecule": "molecule", "recipe": "recipe", "category": "category",
+               "geometry": "starting geometry", "parent": "starting geometry",
+               "path": "geometry file", "orbitals": "starting orbitals",
+               "keywords": "extra keywords", "condition": "condition"}
 
 # States a calc can't move on from on its own (the pipeline driver stops on them).
 _TERMINAL_TAGS = ("done", "error", "skipped", "interrupted")
@@ -132,7 +143,9 @@ class CalculationsTab(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent)
         self.app = app
-        self._selected_id = None  # type: Optional[str]
+        self._editor_for = []           # the calculations the fields show
+        self._editor_shows = None       # and which of them were locked (_editor_state)
+        self._differing = set()         # fields in which they differ
         self._suppress = False
         self._squeue_states = None  # type: Optional[dict]
         self._clipboard_ids = []  # type: List[str]
@@ -220,13 +233,12 @@ class CalculationsTab(ttk.Frame):
         bar.grid(row=0, column=0, sticky="ew")
 
         # Most-used entry point, most prominent, leftmost.
-        b_all = tk.Button(bar, text="Add for all molecules...", command=self.on_add_for_all,
+        b_add = tk.Button(bar, text="Add...", command=self.on_add,
                           font=("TkDefaultFont", 10, "bold"))
-        b_all.pack(side=tk.LEFT, padx=(0, 2))
-        b_add = ttk.Button(bar, text="Add", command=self.on_add)
-        b_derive = ttk.Button(bar, text="Derive ->", command=self.on_derive)
+        b_add.pack(side=tk.LEFT, padx=(0, 2))
+        b_derive = ttk.Button(bar, text="Derive...", command=self.on_derive)
         b_remove = ttk.Button(bar, text="Remove", command=self.on_remove)
-        for b in (b_add, b_derive, b_remove):
+        for b in (b_derive, b_remove):
             b.pack(side=tk.LEFT, padx=2)
         b_deconstruct = tk.Button(bar, text="DECONSTRUCT", command=self.on_deconstruct,
                                   bg="#c0392b", activebackground="#a93226",
@@ -300,8 +312,8 @@ class CalculationsTab(ttk.Frame):
                 "are, the second cancels them.")
             self._update_interrupt_button()
 
-        tip(b_all, "Add one calculation with the same recipe for every molecule.")
-        tip(b_add, "Add one calculation. Choose its molecule and recipe on the right.")
+        tip(b_add, "Add calculations: one or several recipes for the selected molecules, or for "
+                   "all if none is selected.")
         tip(b_derive, "Add a follow-up, e.g. a FREQ, that starts from the optimised geometry "
                       "of the selected calculations (Ctrl+C, Ctrl+V).")
         tip(b_remove, "Remove the selected calculations from the project (Delete). Their files "
@@ -397,78 +409,131 @@ class CalculationsTab(ttk.Frame):
         self.log.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
     def _build_editor(self, right):
-        editor = ttk.LabelFrame(right, text="Edit selected calculation")
+        """The section for everything that belongs to a calculation. With several rows
+        selected it changes all of them; a field they do not agree on shows DIFFERENT."""
+        editor = self._editor_box = ttk.LabelFrame(right, text="Edit selected calculation")
         editor.pack(side=tk.TOP, fill=tk.X, padx=2, pady=2)
         editor.columnconfigure(1, weight=1)
-
-        self.mol_var = tk.StringVar()
-        self.recipe_var = tk.StringVar()
+        self.mol_var, self.recipe_var = tk.StringVar(), tk.StringVar()
         self.category_var = tk.StringVar(value="gen")
         self.geom_mode_var = tk.StringVar(value="initial")
-        self.geom_path_var = tk.StringVar(value="")
+        self.geom_path_var, self.parent_var = tk.StringVar(), tk.StringVar()
+        self.orbitals_var = tk.StringVar(value="0")
+        self.keywords_var, self.constraints_var = tk.StringVar(), tk.StringVar()
+        self.gate_var, self.gate_source_var = tk.StringVar(), tk.StringVar()
+        self._sources = []              # see calc_fields.source_options
+        row = [0]
 
-        mol_lbl = ttk.Label(editor, text="Molecule:")
-        mol_lbl.grid(row=0, column=0, sticky=tk.W, padx=4, pady=2)
-        self.mol_combo = ttk.Combobox(editor, textvariable=self.mol_var, state="readonly")
-        self.mol_combo.grid(row=0, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-        self.mol_combo.bind("<<ComboboxSelected>>",
-                            lambda e: self._on_field_change("molecule"))
-        tip(mol_lbl, "The molecule this calculation is for.")
+        def line(text, widget):
+            lbl = ttk.Label(editor, text=text)
+            lbl.grid(row=row[0], column=0, sticky=tk.NW, padx=4, pady=3)
+            widget.grid(row=row[0], column=1, sticky=tk.EW, padx=4, pady=2)
+            row[0] += 1
+            return lbl
 
-        rec_lbl = ttk.Label(editor, text="Recipe:")
-        rec_lbl.grid(row=1, column=0, sticky=tk.W, padx=4, pady=2)
-        self.recipe_combo = ttk.Combobox(editor, textvariable=self.recipe_var, state="readonly")
-        self.recipe_combo.grid(row=1, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-        self.recipe_combo.bind("<<ComboboxSelected>>",
-                               lambda e: self._on_field_change("recipe"))
-        tip(rec_lbl, "The ORCA input this calculation uses, from the Recipes tab.")
+        def combo(var, field, parent=editor):
+            cb = ttk.Combobox(parent, textvariable=var, state="readonly", width=20)
+            cb.bind("<<ComboboxSelected>>", lambda e: self._on_field_change(field))
+            return cb
 
-        cat_lbl = ttk.Label(editor, text="Category dir:")
-        cat_lbl.grid(row=2, column=0, sticky=tk.W, padx=4, pady=2)
-        self.cat_entry = ttk.Entry(editor, textvariable=self.category_var)
-        self.cat_entry.grid(row=2, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-        self.category_var.trace_add("write", lambda *_: self._on_field_change("category"))
-        tip(cat_lbl, "A folder level below the molecule, to keep groups of calculations apart.")
+        self._editor_note = ttk.Label(editor, justify=tk.LEFT)
+        self._editor_note.grid(row=0, column=0, columnspan=2, sticky=tk.EW, padx=4, pady=(0, 2))
+        self._editor_note.bind("<Configure>", lambda e: self._editor_note.configure(
+            wraplength=max(200, e.width)))
+        row[0] = 1
 
-        geom_lbl = ttk.Label(editor, text="Geometry:")
-        geom_lbl.grid(row=3, column=0, sticky=tk.NW, padx=4, pady=2)
-        gframe = ttk.Frame(editor)
-        gframe.grid(row=3, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-        self.rb_init = ttk.Radiobutton(gframe, text="Molecule's initial XYZ",
-                                       variable=self.geom_mode_var, value="initial",
-                                       command=self._on_field_change)
-        self.rb_parent = ttk.Radiobutton(gframe, text="From parent's optimised geometry",
-                                         variable=self.geom_mode_var, value="parent",
-                                         command=self._on_field_change)
-        self.rb_file = ttk.Radiobutton(gframe, text="From file:", variable=self.geom_mode_var,
-                                       value="file", command=self._on_field_change)
-        self.rb_init.pack(anchor=tk.W)
-        self.rb_parent.pack(anchor=tk.W)
-        self.rb_file.pack(anchor=tk.W)
-        tip(self.rb_init, "Start from the molecule's own coordinates.")
-        tip(self.rb_parent, "Start from the optimised geometry of the parent calculation, once "
-                            "that has finished.")
+        self.mol_combo = combo(self.mol_var, "molecule")
+        tip(line("Molecule:", self.mol_combo),
+            "The molecule this calculation is for.")
+        self.recipe_combo = combo(self.recipe_var, "recipe")
+        tip(line("Recipe:", self.recipe_combo),
+            "The ORCA input this calculation uses, from the Recipes tab.")
+        self.cat_entry = self._entry(editor, self.category_var, "category")
+        tip(line("Category:", self.cat_entry),
+            "A folder level below the molecule, to keep groups of calculations apart.")
+
+        geom = ttk.Frame(editor)
+        geom.columnconfigure(1, weight=1)
+
+        def radio(text, value):
+            return ttk.Radiobutton(geom, text=text, variable=self.geom_mode_var, value=value,
+                                   command=lambda: self._on_field_change("geometry"))
+        self.rb_init = radio("the molecule's own coordinates", "initial")
+        self.rb_parent = radio("optimised by:", "parent")
+        self.rb_file = radio("file:", "file")
+        tip(self.rb_init, "Start from the coordinates on the Molecules tab.")
+        tip(self.rb_parent, "Start from the geometry that another calculation of this molecule "
+                            "ends with, once it has finished.")
         tip(self.rb_file, "Start from a file of your own (.xyz or .inp).")
+        self.rb_init.grid(row=0, column=0, columnspan=3, sticky=tk.W)
+        self.rb_parent.grid(row=1, column=0, sticky=tk.W)
+        self.parent_combo = combo(self.parent_var, "parent", geom)
+        self.parent_combo.grid(row=1, column=1, columnspan=2, sticky=tk.EW, pady=1)
+        self.orbitals_box = ttk.Checkbutton(
+            geom, text="and its orbitals (MOREAD)", variable=self.orbitals_var,
+            onvalue="1", offvalue="0", command=lambda: self._on_field_change("orbitals"))
+        self.orbitals_box.grid(row=2, column=1, columnspan=2, sticky=tk.W)
+        tip(self.orbitals_box, "Converges much faster. Both recipes must use the same basis set.")
+        self.rb_file.grid(row=3, column=0, sticky=tk.W)
+        self.geom_entry = self._entry(geom, self.geom_path_var, "path")
+        self.geom_entry.grid(row=3, column=1, sticky=tk.EW)
+        self.geom_browse = ttk.Button(geom, text="Browse...", command=self.on_browse_geom)
+        self.geom_browse.grid(row=3, column=2, padx=(2, 0))
+        tip(line("Geometry:", geom),
+            "What the calculation starts from.")
 
-        filerow = ttk.Frame(editor)
-        filerow.grid(row=4, column=1, columnspan=2, sticky=tk.EW, padx=4, pady=2)
-        self.geom_entry = ttk.Entry(filerow, textvariable=self.geom_path_var)
-        self.geom_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.geom_browse = ttk.Button(filerow, text="Browse...", command=self.on_browse_geom)
-        self.geom_browse.pack(side=tk.LEFT, padx=2)
-        self.geom_path_var.trace_add("write", lambda *_: self._on_field_change("geometry"))
+        cons = ttk.Frame(editor)
+        self.cons_button = ttk.Button(cons, text="Constraints / scan...",
+                                      command=lambda: self._edit_geom_specs(self._changeable()))
+        self.cons_button.pack(side=tk.RIGHT)
+        ttk.Label(cons, textvariable=self.constraints_var).pack(side=tk.LEFT)
+        tip(self.cons_button, "Hold or scan bonds, angles and dihedrals of the selected "
+                              "optimisations.")
+        tip(line("Constraints:", cons),
+            "What is held or scanned during an optimisation.")
+        self.keywords_entry = self._entry(editor, self.keywords_var, "keywords")
+        tip(line("Extra keywords:", self.keywords_entry),
+            "Added to the ! line of the input, e.g. UseSym or TightSCF.")
+        gate = ttk.Frame(editor)
+        gate.columnconfigure(1, weight=1)
+        self.gate_combo = combo(self.gate_var, "condition", gate)
+        self.gate_combo.configure(values=[ALWAYS] + list(wf_mod.PREDICATES.values()))
+        self.gate_combo.grid(row=0, column=0, columnspan=2, sticky=tk.EW)
+        ttk.Label(gate, text="in").grid(row=1, column=0, sticky=tk.W, padx=(0, 4))
+        self.gate_source = combo(self.gate_source_var, "condition", gate)
+        self.gate_source.grid(row=1, column=1, sticky=tk.EW, pady=(1, 0))
+        tip(line("Run only if:", gate),
+            "The calculation is skipped if this does not hold for the other one.")
 
         info = ttk.LabelFrame(right, text="Resolved info")
         info.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=2, pady=2)
-        self.info_text = tk.Text(info, height=10, wrap="word", state=tk.DISABLED, font=("Courier", 9))
+        self.info_text = tk.Text(info, height=6, wrap="word", state=tk.DISABLED, font=("Courier", 9))
         _infosb = ttk.Scrollbar(info, orient=tk.VERTICAL, command=self.info_text.yview)
         self.info_text.configure(yscrollcommand=_infosb.set)
         _infosb.pack(side=tk.RIGHT, fill=tk.Y)
         self.info_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._load_editor()
 
-        self._editor_widgets = [self.mol_combo, self.recipe_combo, self.cat_entry,
-                                self.rb_init, self.rb_parent, self.rb_file,
-                                self.geom_entry, self.geom_browse]
+    def _entry(self, parent, var, field):
+        """A text field that writes while it is typed in. DIFFERENT makes room for what
+        is typed, and comes back if nothing was."""
+        e = ttk.Entry(parent, textvariable=var)
+
+        def shown(text):
+            self._suppress = True
+            try:
+                var.set(text)
+            finally:
+                self._suppress = False
+
+        def leave(_event):
+            if e.instate(["!disabled"]) and field in self._differing:
+                shown(DIFFERENT)
+        e.bind("<FocusIn>", lambda ev: shown("") if var.get() == DIFFERENT and
+               e.instate(["!disabled"]) else None)
+        e.bind("<FocusOut>", leave)
+        var.trace_add("write", lambda *_: self._on_field_change(field))
+        return e
 
     # ------------------------------------------------------------- refresh
 
@@ -495,13 +560,10 @@ class CalculationsTab(ttk.Frame):
             else:
                 self.tree.insert("", idx, iid=c.id, values=values, tags=(tag,))
         self._apply_sort()   # reorder the display if a column sort is active
-        # In-place updates preserve the selection automatically; only refresh the
-        # editor when nothing is selected.
-        if not self.tree.selection():
-            if self._selected_id and self.tree.exists(self._selected_id):
-                self.tree.selection_set(self._selected_id)
-            else:
-                self._clear_editor()
+        # In-place updates keep the selection. The fields are filled anew when rows have
+        # gone, or when one of them can no longer be changed (a job has started).
+        if self._editor_state() != self._editor_shows:
+            self._load_editor()
         self._update_interrupt_button()
 
     # -------------------------------------------------------------- sorting
@@ -743,65 +805,128 @@ class CalculationsTab(ttk.Frame):
     # ------------------------------------------------------- selection/editor
 
     def _on_select(self, _event):
-        sel = self.tree.selection()
-        if not sel:
-            return
-        if len(sel) > 1:
-            self._selected_id = None
-            self._clear_editor()
-            self._set_info("{} calculations selected. Build / Submit / Remove act on the whole "
-                           "selection; the editor edits a single row.".format(len(sel)))
-            return
-        if self._selected_id != sel[0]:
-            forget_edits(self)
-        self._selected_id = sel[0]
-        calc = self.app.project.calc_by_id(self._selected_id)
-        if calc is None:
-            return
+        if self._selected() != self._editor_for:
+            forget_edits(self)      # Ctrl+Z in a field must not bring another row's text
+        self._load_editor()
+
+    def _locked(self, calc):
+        # type: (PlannedCalc) -> str
+        """Why `calc` is not to be changed, "" if it may be. One that stopped with an error
+        may: the change is used when it is built again."""
+        if not calc.job_id:
+            return ""
+        _label, _tag, done, active = self._own_state(calc)
+        return "finished" if done else "queued or running" if active else ""
+
+    def _changeable(self):
+        # type: () -> List[PlannedCalc]
+        return [c for c in self._selected() if not self._locked(c)]
+
+    def _editor_state(self):
+        """What the fields depend on, to notice a change that was not made in them."""
+        return [(c.id, self._locked(c), dataclasses.astuple(dataclasses.replace(
+            c, inp_path=None, slurm_path=None, restarts=None))) for c in self._selected()]
+
+    def _load_editor(self):
+        """Show the selected calculations in the fields."""
+        chosen = self._editor_for = self._selected()
+        calcs = self._changeable() or chosen        # the values are those of what would change
+        self._editor_shows = self._editor_state()
+        self._differing = set()
+        one, free = len(calcs) == 1, bool(self._changeable())
+
+        def show(var, field, values):
+            value = calc_fields.common(values) if calcs else ""
+            if value is calc_fields.DIFFERS:
+                self._differing.add(field)
+                value = DIFFERENT
+            var.set(value or "")
         self._suppress = True
         try:
-            self.mol_var.set(calc.molecule_filename)
-            self.recipe_var.set(calc.recipe_name)
-            self.category_var.set(calc.category)
-            if calc.geometry_source.startswith("parent:"):
-                self.geom_mode_var.set("parent")
-                self.geom_path_var.set("")
-            elif calc.geometry_source.startswith("file:"):
-                self.geom_mode_var.set("file")
-                self.geom_path_var.set(calc.geometry_source[len("file:"):])
-            else:
-                self.geom_mode_var.set("initial")
-                self.geom_path_var.set("")
+            show(self.mol_var, "molecule", [c.molecule_filename for c in calcs])
+            show(self.recipe_var, "recipe", [c.recipe_name for c in calcs])
+            show(self.category_var, "category", [c.category for c in calcs])
+            modes = [calc_fields.geometry_mode(c) for c in calcs]
+            mode = calc_fields.common(modes) if calcs else "initial"
+            self.geom_mode_var.set("" if mode is calc_fields.DIFFERS else mode)
+            show(self.geom_path_var, "path",
+                 [c.geometry_source[len("file:"):] if m == "file" else ""
+                  for c, m in zip(calcs, modes)])
+            self._sources = calc_fields.source_options(
+                calcs, self.app.project.planned_calcs, self._calctype_of)
+            self._show_option(self.parent_var, {c.id: c.parent_id for c in calcs})
+            orbitals = calc_fields.common([bool(c.orbital_source) for c in calcs])
+            self.orbitals_var.set("1" if calcs and orbitals is True else "0")
+            show(self.keywords_var, "keywords", [c.extra_keywords or "" for c in calcs])
+            gates = [wf_mod.PREDICATES.get((c.gate or {}).get("predicate"), ALWAYS) for c in calcs]
+            show(self.gate_var, "condition", gates)
+            self._show_option(self.gate_source_var,
+                              {c.id: (c.gate or {}).get("source") for c in calcs})
+            self.constraints_var.set(self._constraints_text(calcs) if calcs else "")
         finally:
             self._suppress = False
-        # The "parent" radio is only meaningful if this calc has a parent.
-        self.rb_parent.configure(state=(tk.NORMAL if calc.parent_id else tk.DISABLED))
-        # Lock the editor once a job has been submitted (avoid editing live jobs).
-        self._set_editor_locked(bool(calc.job_id))
-        self._update_info(calc)
+        self.parent_combo["values"] = self.gate_source["values"] = [t for t, _m in self._sources]
 
-    def _set_editor_locked(self, locked):
-        for w in self._editor_widgets:
-            if isinstance(w, ttk.Combobox):
-                w.configure(state="disabled" if locked else "readonly")
-            else:
-                w.configure(state="disabled" if locked else "normal")
-        if not locked:
-            # re-apply parent-radio enabledness
-            calc = self.app.project.calc_by_id(self._selected_id) if self._selected_id else None
-            self.rb_parent.configure(state=(tk.NORMAL if (calc and calc.parent_id) else tk.DISABLED))
+        def enable(widget, on, readonly=False):
+            widget.configure(state=("readonly" if readonly else "normal") if free and on
+                             else "disabled")
+        for w in (self.recipe_combo, self.gate_combo):
+            enable(w, True, readonly=True)
+        enable(self.mol_combo, one, readonly=True)
+        for w in (self.cat_entry, self.rb_init, self.rb_file, self.geom_entry, self.geom_browse,
+                  self.keywords_entry):
+            enable(w, True)
+        enable(self.rb_parent, self._sources)
+        enable(self.parent_combo, self._sources, readonly=True)
+        enable(self.orbitals_box, "parent" in modes)
+        self.orbitals_box.state(["alternate" if calcs and orbitals is calc_fields.DIFFERS
+                                 else "!alternate"])
+        enable(self.gate_source, self._sources and any(g != ALWAYS for g in gates), readonly=True)
+        enable(self.cons_button, True)
+        self._editor_box.configure(text="Edit selected calculation" if len(chosen) < 2 else
+                                   "Edit {} selected calculations".format(len(chosen)))
+        note = calc_fields.left_out_text(
+            [w for w in (self._locked(c) for c in chosen) if w], len(chosen))
+        if not chosen:
+            note = "Select one or several rows. Several are changed together."
+        self._editor_note.configure(text=note)
+        (self._editor_note.grid if note else self._editor_note.grid_remove)()
+        if len(chosen) == 1:
+            self._update_info(chosen[0])
+        else:
+            self._set_info(self._overview(chosen) if chosen else "")
 
-    def _clear_editor(self):
-        self._suppress = True
-        try:
-            self.mol_var.set("")
-            self.recipe_var.set("")
-            self.category_var.set("gen")
-            self.geom_mode_var.set("initial")
-            self.geom_path_var.set("")
-        finally:
-            self._suppress = False
-        self._set_info("")
+    def _show_option(self, var, current):
+        text = calc_fields.chosen_option(self._sources, current)
+        if text is calc_fields.DIFFERS:
+            gone = [i for i in current.values() if i and self.app.project.calc_by_id(i) is None]
+            text = "(no longer there)" if gone and len(current) == 1 else DIFFERENT
+        var.set(text)
+
+    def _constraints_text(self, calcs):
+        # type: (list) -> str
+        specs = [c.geom_spec for c in calcs]
+        texts = [geomspec_mod.describe(s) for s in specs]
+        text = calc_fields.common(texts)
+        if text is calc_fields.DIFFERS:
+            have = sum(1 for s in specs if not geomspec_mod.is_empty(s))
+            return DIFFERENT if have == len(specs) else "{} of {} have some".format(
+                have, len(specs))
+        if calc_fields.common(specs) is calc_fields.DIFFERS:
+            text += ", values differ"
+        return "none" if text == "(none)" else text
+
+    def _overview(self, calcs):
+        # type: (list) -> str
+        """The states of several calculations, for the box below the fields."""
+        states = {}     # type: Dict[str, int]
+        for c in calcs:
+            label = self._display_state(c)[0]
+            states[label] = states.get(label, 0) + 1
+        return "\n".join(["{} calculations selected. Build, Submit, Remove and the fields above "
+                          "act on all of them.".format(len(calcs)), ""] +
+                         ["{:>4}  {}".format(n, label) for label, n in
+                          sorted(states.items(), key=lambda kv: -kv[1])])
 
     def _step(self, label, key=None):
         """Everything that happens inside is one Ctrl+Z (core/undo.py)."""
@@ -814,34 +939,99 @@ class CalculationsTab(ttk.Frame):
             return "'{}' with '{}'".format(calcs[0].molecule_filename, calcs[0].recipe_name)
         return "{} calculations".format(len(calcs))
 
-    def _on_field_change(self, field="geometry"):
-        if self._suppress or not self._selected_id:
+    def _on_field_change(self, field):
+        """Write one field, and only this one, to all selected calculations."""
+        if self._suppress:
             return
-        calc = self.app.project.calc_by_id(self._selected_id)
-        if calc is None:
+        calcs = self._changeable()
+        if not calcs:
             return
-        if calc.job_id:
-            return  # locked; shouldn't happen (widgets disabled) but be safe
-        with self._step("change of the {} of {}".format(
-                "starting geometry" if field == "geometry" else field, self._name_of([calc])),
-                key=("calculation", calc.id, field)):
-            calc.molecule_filename = self.mol_var.get()
-            calc.recipe_name = self.recipe_var.get()
-            calc.category = self.category_var.get().strip() or "gen"
-            mode = self.geom_mode_var.get()
-            if mode == "parent" and calc.parent_id:
-                calc.geometry_source = "parent:" + calc.parent_id
-            elif mode == "file":
-                p = self.geom_path_var.get().strip()
-                calc.geometry_source = "file:" + p if p else "initial"
-            else:
-                calc.geometry_source = "initial"
-            calc.exported = False  # editing invalidates any prior build
+        if field == "geometry" and self.geom_mode_var.get() == "file" and \
+                self.geom_path_var.get().strip() in ("", DIFFERENT):
+            self.geom_entry.focus_set()     # nothing to write before there is a file
+            return
+        done, skipped = [], []
+        with self._step("change of the {} of {}".format(FIELD_NAMES[field], self._name_of(calcs)),
+                        key=("calculation", tuple(c.id for c in calcs), field)):
+            for c in calcs:
+                ok = self._write_field(c, field)
+                (skipped if ok is None else done).append(c)
+                if ok and not c.job_id:
+                    c.exported = False      # what was built no longer fits
+        self._differing.discard(field)
+        self._editor_shows = self._editor_state()
         self.app.mark_dirty()
         self.refresh()
-        if self.tree.exists(calc.id):
-            self.tree.selection_set(calc.id)
-        self._update_info(calc)
+        if field in ("category", "path", "keywords"):       # leave the field being typed in alone
+            if len(self._editor_for) == 1:
+                self._update_info(self._editor_for[0])
+        else:
+            self._load_editor()
+        text = ""
+        if skipped:
+            text = "Changed {} of {}; the other{} no calculation to take it from.".format(
+                len(done), len(calcs), " has" if len(skipped) == 1 else "s have")
+        elif any(c.job_id for c in done):
+            text = "Used when {} built again.".format("it is" if len(calcs) == 1 else "they are")
+        elif len(calcs) > 1:
+            text = "Changed the {} of {}.".format(FIELD_NAMES[field], self._name_of(calcs))
+        if text:
+            self.app.set_status(text)
+
+    def _write_field(self, calc, field):
+        # type: (PlannedCalc, str) -> Optional[bool]
+        """Whether this changed `calc`; None if there is nothing it could take."""
+        before = dataclasses.asdict(calc)
+        if field == "molecule":
+            calc.molecule_filename = self.mol_var.get()
+        elif field == "recipe":
+            calc.recipe_name = self.recipe_var.get()
+        elif field == "category":
+            calc.category = self.category_var.get().strip() or "gen"
+        elif field == "keywords":
+            calc.extra_keywords = self.keywords_var.get().strip() or None
+        elif field == "path":
+            if self.geom_mode_var.get() == "file" or self.geom_path_var.get().strip():
+                self.geom_mode_var.set("file")
+                calc_fields.set_geometry(calc, "file", path=self.geom_path_var.get().strip())
+        elif field in ("geometry", "parent"):
+            mode = "parent" if field == "parent" else self.geom_mode_var.get()
+            source = None
+            if mode == "parent":
+                options = dict(self._sources)
+                mapping = options.get(self.parent_var.get()) or next(iter(options.values()), {})
+                source = mapping.get(calc.id)
+                if source is None:
+                    return None
+            path = "" if self.geom_path_var.get() == DIFFERENT else self.geom_path_var.get()
+            calc_fields.set_geometry(calc, mode, source, path.strip())
+        elif field == "orbitals":
+            if calc_fields.geometry_mode(calc) != "parent":
+                return None
+            calc.orbital_source = "parent:" + calc.parent_id \
+                if self.orbitals_var.get() == "1" else None
+        elif field == "condition":
+            return self._write_condition(calc)
+        return dataclasses.asdict(calc) != before
+
+    def _write_condition(self, calc):
+        now = calc.gate or {}
+        predicate = next((k for k, v in wf_mod.PREDICATES.items() if v == self.gate_var.get()),
+                         None if self.gate_var.get() == ALWAYS else now.get("predicate"))
+        if predicate is None:
+            calc.gate = None
+            return bool(now)
+        options, chosen = dict(self._sources), self.gate_source_var.get()
+        if chosen in options:
+            source = options[chosen].get(calc.id)
+        else:
+            source = now.get("source") or options.get(calc_fields.option_for_condition(
+                self._sources, predicate, {c.id: c.parent_id for c in self._changeable()}),
+                {}).get(calc.id)
+        if source is None:
+            return None
+        calc.gate = {"source": source, "predicate": predicate}
+        return calc.gate != now
 
     # ------------------------------------------------------------ validation
 
@@ -1102,6 +1292,13 @@ class CalculationsTab(ttk.Frame):
             lines.append("Geometry: file {}".format(src[len("file:"):]))
         else:
             lines.append("Geometry: molecule's initial XYZ")
+        for c in (calc.geom_spec or {}).get("constraints") or []:
+            lines.append("Held: {}".format(geomspec_mod.coord_describe(c)))
+        for scan in geomspec_mod.scans_of(calc.geom_spec):
+            lines.append("Scanned: {}".format(geomspec_mod.describe({"scans": [scan]})))
+        if calc.origin_node and not calc.job_id:
+            lines.append("Comes from the Workflow tab: generating there again sets it back to "
+                         "what its node says.")
         if calc.job_id:
             lines.append("Job id: {}".format(calc.job_id))
             op = self._out_path(calc)
@@ -1132,14 +1329,11 @@ class CalculationsTab(ttk.Frame):
         if outcome.step.tab != "calculations":
             return
         rows = [i for i in outcome.rows if self.tree.exists(i)]
-        self._selected_id = None
         if rows:
             self.tree.selection_set(rows)
             self.tree.see(rows[-1])
             self.tree.see(rows[0])
-            self._on_select(None)       # the fields too, if these rows were selected before
-        elif not self.tree.selection():
-            self._clear_editor()
+        self._load_editor()             # also if these rows were selected before
 
     def _set_info(self, text):
         self.info_text.configure(state=tk.NORMAL)
@@ -1150,86 +1344,50 @@ class CalculationsTab(ttk.Frame):
     # --------------------------------------------------------------- actions
 
     def on_add(self):
+        """Add calculations for the molecules that are selected here, else for those
+        selected on the Molecules tab, else for all."""
         if not self.app.project.molecules:
-            messagebox.showinfo("No molecules", "Add at least one molecule first.")
+            self.app.set_status("There are no molecules yet. Add them on the Molecules tab.")
             return
-        if not self.app.recipes:
-            messagebox.showinfo("No recipes", "No recipes loaded.")
-            return
-        calc = PlannedCalc(id=new_calc_id(),
-                           molecule_filename=self.app.project.molecules[0].filename,
-                           recipe_name=self.app.recipes[0].name)
-        with self._step("new calculation"):
-            self.app.project.planned_calcs.append(calc)
-        self.app.mark_dirty()
-        self.refresh()
-        self.tree.selection_set(calc.id)
-        self.tree.see(calc.id)
+        wanted = [c.molecule_filename for c in self._selected()]
+        if not wanted:
+            tree = getattr(self.app.molecules_tab, "tree", None)
+            wanted = list(tree.selection()) if tree is not None else []
+        AddDialog(self, self.app, self._add_planned, state_of=lambda c: self._own_state(c)[0],
+                  preselected=wanted or [m.filename for m in self.app.project.molecules])
 
-    def on_add_for_all(self):
-        if not self.app.recipes:
-            messagebox.showinfo("No recipes", "No recipes loaded.")
+    def on_derive(self):
+        parents = self._selected()
+        if not parents:
+            self.app.set_status("Select the calculations whose geometry the new ones start from.")
             return
-        if not self.app.project.molecules:
-            messagebox.showinfo("No molecules", "Add at least one molecule first.")
-            return
-        recipe_name = _ask_choice(self, "Add for all molecules", "Recipe:",
-                                  [r.name for r in self.app.recipes])
-        if not recipe_name:
-            return
-        new = [PlannedCalc(id=new_calc_id(), molecule_filename=mol.filename,
-                           recipe_name=recipe_name) for mol in self.app.project.molecules]
+        AddDialog(self, self.app, self._add_planned, parents=parents,
+                  state_of=lambda c: self._own_state(c)[0])
+
+    def _add_planned(self, entries, constraints_next):
+        # type: (list, bool) -> None
+        """What the Add window planned, as one step of undo."""
+        new = batch_add.create(entries)
         with self._step("adding {}".format(self._name_of(new))):
             self.app.project.planned_calcs.extend(new)
         self.app.mark_dirty()
         self.refresh()
+        self.tree.selection_set([c.id for c in new])
+        self.tree.see(new[-1].id)
+        self.tree.see(new[0].id)
+        self.tree.focus(new[0].id)
+        self.tree.focus_set()
+        self.app.set_status("Added {}. They are selected.".format(batch_add.count(entries)))
+        if constraints_next:
+            self._edit_geom_specs([c for c in new if self._is_opt(c)])
 
-    def on_derive(self):
-        sel = list(self.tree.selection())
-        if not sel:
-            messagebox.showinfo("No selection",
-                                "Select one or more finished calculations to derive from.")
-            return
-        parents = [self.app.project.calc_by_id(i) for i in sel]
-        parents = [p for p in parents if p is not None]
-        if not parents:
-            return
-        # One advisory if any selected parent hasn't finished.
-        not_done = [p for p in parents if not self._own_state(p)[2]]
-        if not_done:
-            n = len(not_done)
-            if not messagebox.askyesno(
-                "Parent(s) not finished",
-                "{} of the {} selected calculation(s) haven't finished successfully yet. A "
-                "derived calc uses the parent's optimised geometry, which won't exist until the "
-                "parent completes — you can create the derived calcs now but can't build them "
-                "until each parent is done.\n\nCreate them anyway?".format(n, len(parents))):
-                return
-        recipe_name = _ask_choice(
-            self, "Derive calculation{}".format("s" if len(parents) > 1 else ""),
-            "Recipe for the {} derived calculation(s):".format(len(parents)),
-            [r.name for r in self.app.recipes])
-        if not recipe_name:
-            return
-        read_orb = messagebox.askyesno(
-            "Restart from orbitals?",
-            "Restart the derived calculation(s) from each parent's converged orbitals "
-            "(MOREAD)?\n\nThis reuses the parent's .gbw as the SCF guess — much faster "
-            "convergence — and is ideal for getting an extra property (NMR / EPR / "
-            "polarisability / …) from an already-converged job at the same geometry.\n\n"
-            "Requirement: the derived recipe must use the SAME basis set as the parent. "
-            "Choose No for a normal fresh-SCF derived calc.")
-        with self._step("deriving") as step:
-            children = [self._make_child(p, recipe_name, read_orbitals=read_orb)
-                        for p in parents]
-            step.label = "deriving {}".format(self._name_of(children))
-        self.app.mark_dirty()
-        self.refresh()
-        keep = [c.id for c in children if self.tree.exists(c.id)]
-        if keep:
-            self.tree.selection_set(keep)
-            self.tree.see(keep[0])
-        self.app.set_status("Derived {} calculation(s).".format(len(children)))
+    def _selected(self):
+        # type: () -> List[PlannedCalc]
+        calcs = (self.app.project.calc_by_id(i) for i in self.tree.selection())
+        return [c for c in calcs if c is not None]
+
+    def _is_opt(self, calc):
+        return batch_add.is_opt(self.app.get_recipe(calc.recipe_name))
 
     def _make_child(self, parent, recipe_name, read_orbitals=False):
         child = PlannedCalc(
@@ -1273,7 +1431,6 @@ class CalculationsTab(ttk.Frame):
         with self._step("removal of {}".format(self._name_of(calcs + orphans))):
             self.app.project.planned_calcs = [c for c in self.app.project.planned_calcs
                                               if c.id not in remove_ids]
-        self._selected_id = None
         self.app.mark_dirty()
         self.refresh()
         self.app.set_status("Removed {} calculation(s). Ctrl+Z brings {} back.".format(
@@ -1340,7 +1497,6 @@ class CalculationsTab(ttk.Frame):
         else:
             with self._step("removal of {}".format(self._name_of(remove))):
                 self.app.project.planned_calcs = left
-        self._selected_id = None
         self.app.mark_dirty()
         self.refresh()
         self.app.set_status(
@@ -1371,9 +1527,7 @@ class CalculationsTab(ttk.Frame):
             initialdir=self.app.project.root())
         if not path:
             return
-        rel = os.path.relpath(path, self.app.project.root()).replace("\\", "/")
-        self.geom_mode_var.set("file")
-        self.geom_path_var.set(rel)
+        self.geom_path_var.set(os.path.relpath(path, self.app.project.root()).replace("\\", "/"))
 
     # --------------------------------------------------------- copy / paste
 
@@ -2630,12 +2784,18 @@ class CalculationsTab(ttk.Frame):
             if geom or trj:
                 menu.add_separator()
 
-        # Geometry constraints / relaxed scan (OPT jobs): a per-calc %geom spec.
-        if len(calcs) == 1:
-            c0 = calcs[0]
-            cur = geomspec_mod.describe(getattr(c0, "geom_spec", None))
-            menu.add_command(label="Geometry constraints / scan (job input)...  [{}]".format(cur),
-                             command=lambda cc=c0: self._edit_geom_spec(cc))
+        # Constraints / relaxed scans, as in the section on the right.
+        free = [c for c in calcs if not self._locked(c)]
+        held = [c for c in (free or calcs) if self._is_opt(c)] or free
+        if held:
+            text = "Constraints / scan{}...  [{}]".format(
+                "" if len(held) == 1 else " of {} calculations".format(len(held)),
+                self._constraints_text(held))
+            if free:
+                menu.add_command(label=text, command=lambda cs=list(held):
+                                 self._edit_geom_specs(cs))
+            else:
+                menu.add_command(label=text.replace("...", ""), state=tk.DISABLED)
             menu.add_separator()
 
         finished_nmr = [c for c in calcs if self._is_finished_type(c, "NMR")]
@@ -2918,70 +3078,78 @@ class CalculationsTab(ttk.Frame):
             return
         self._open_3d(cur)
 
-    def _edit_geom_spec(self, calc):
-        """Edit the calc's geometry constraints / relaxed-scan spec (injected into the
-        ORCA input's %geom block at build time). Meaningful for OPT recipes only."""
-        from orca_workbench.ui.geomspec_dialog import GeomSpecDialog
+    def _geometry_file(self, calc):
+        # type: (PlannedCalc) -> Optional[str]
+        """The molecule's own .xyz, whose atom numbers the constraints refer to."""
         mol = self.app.project.molecule_by_filename(calc.molecule_filename)
-        atoms = []
-        if mol and mol.xyz_path:
-            p = mol.xyz_path
-            if not os.path.isabs(p):
-                p = os.path.join(self.app.project.root(), p)
-            try:
-                atoms, _meta = coords_mod.read_xyz(p)
-            except Exception:
-                atoms = []
-        if not atoms:
-            messagebox.showinfo(
-                "No geometry yet",
-                "Generate this molecule's XYZ first (Molecules tab > Generate XYZ) so the "
-                "atom indices are known.")
-            return
-        recipe = self.app.get_recipe(calc.recipe_name)
-        if recipe is not None and not (recipe.calctype or "").upper().startswith("OPT"):
-            if not messagebox.askyesno(
-                    "Not an optimization",
-                    "Constraints and relaxed scans only take effect during a geometry "
-                    "optimization (`! Opt`), but '{}' is a {} recipe. Set the spec anyway?"
-                    .format(calc.recipe_name, recipe.calctype)):
-                return
+        if mol is None or not mol.xyz_path:
+            return None
+        return os.path.join(self.app.project.root(), mol.xyz_path)
 
-        def _save(spec):
-            with self._step("constraints of {}".format(self._name_of([calc]))):
-                calc.geom_spec = spec
-            if calc.exported:
-                self.app.set_status("Geometry spec saved - re-Build '{}' to apply it to the "
-                                    "input.".format(self._short(calc)))
+    def _edit_geom_specs(self, calcs):
+        # type: (list) -> None
+        """Edit the constraints / relaxed scans of one calculation or of several at once
+        (they go into the %geom block of the input when it is built)."""
+        from orca_workbench.ui.geomspec_dialog import GeomSpecDialog
+        optimisations = [c for c in calcs if self._is_opt(c)]
+        if optimisations:
+            calcs = optimisations
+        elif calcs and not messagebox.askyesno(
+                "Not an optimization",
+                "Constraints and relaxed scans only take effect during a geometry "
+                "optimization (`! Opt`), but {} {} no optimization. Set them anyway?".format(
+                    self._name_of(calcs), "is" if len(calcs) == 1 else "are")):
+            return
+        targets, paths, without = [], [], []
+        for c in calcs:
+            path, atoms = self._geometry_file(c), None
+            try:
+                atoms = coords_mod.read_xyz(path)[0] if path else None
+            except Exception:
+                pass
+            if atoms:
+                targets.append((c, atoms))
+                paths.append(path)
             else:
-                self.app.set_status("Geometry spec for {}: {}".format(
-                    self._short(calc), geomspec_mod.describe(spec)))
+                without.append(c.molecule_filename)
+        if without:
+            self.app.set_status("Without a geometry there are no atom numbers: {} left out. "
+                                "Generate the XYZ on the Molecules tab first.".format(
+                                    ", ".join(sorted(set(without))[:5])))
+        if not targets:
+            return
+        calcs = [c for c, _atoms in targets]
+        # One row per calculation; its molecule is enough as a name if that is unique.
+        mols = [c.molecule_filename for c in calcs]
+        names = [c.molecule_filename if mols.count(c.molecule_filename) == 1 else
+                 "{}  {}  {}".format(c.molecule_filename, c.recipe_name, c.category) for c in calcs]
+
+        def _save(specs):
+            with self._step("constraints of {}".format(self._name_of(calcs))):
+                for c, spec in zip(calcs, specs):
+                    if spec != c.geom_spec:
+                        c.geom_spec = spec
+                        if not c.job_id:
+                            c.exported = False      # what was built no longer fits
             self.app.mark_dirty()
             self.refresh()
+            self.app.set_status("Constraints of {} saved: {}.".format(
+                self._name_of(calcs), self._constraints_text(calcs)))
 
-        # Reference geometry path (the molecule whose atoms are shown), so the
-        # dialog can offer a 3D view for reading off atom indices.
-        vref = mol.xyz_path if (mol and mol.xyz_path) else None
-        if vref and not os.path.isabs(vref):
-            vref = os.path.join(self.app.project.root(), vref)
-
-        def _view():
-            if vref:
-                self._open_3d(vref)
-
-        def _define(on_spec):
+        def _define(which, on_spec):
             from orca_workbench.ui.molecules_tab import define_geom_in_molom
-            define_geom_in_molom(self, self.app, vref, on_spec)
+            define_geom_in_molom(self, self.app, paths[which], on_spec)
 
         # The button is offered only when the configured 3D EDITOR is MoloM.
         # Anything else would be handed a question it cannot answer, and the
         # user would be left waiting for a reply that is never coming.
         editor = (extprog_mod.program_path("editor_3d_path")
                   or extprog_mod.program_path("viewer_3d_path"))
-        can_define = bool(vref) and molom_link.looks_like_molom(editor)
-        GeomSpecDialog(self, atoms, getattr(calc, "geom_spec", None), _save,
-                       view_xyz=(_view if vref else None),
-                       define_in_molom=(_define if can_define else None))
+        GeomSpecDialog(self, [(name, atoms, c.geom_spec)
+                              for name, (c, atoms) in zip(names, targets)], _save,
+                       title="Geometry constraints / scan for {}".format(self._name_of(calcs)),
+                       view_xyz=lambda which: self._open_3d(paths[which]),
+                       define_in_molom=_define if molom_link.looks_like_molom(editor) else None)
 
     def _plot_scan(self, calc):
         """Plot the relaxed-scan energy profile from a finished OPT+Scan calc's .out."""
