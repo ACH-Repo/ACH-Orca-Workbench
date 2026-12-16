@@ -7,17 +7,23 @@ inside a button, menu entry or `after` call fails the test. Without a display
 the tests that use it are skipped.
 
 Nothing of this appears on the screen of whoever runs the tests: on Windows all
-windows are opened on a desktop of their own (`own_desktop.py`).
+windows are opened on a desktop of their own (`own_desktop.py`). Nor does it touch
+what they have copied: the windows have a clipboard of their own (`own_clipboard.py`).
 """
 
 import os
 
 import pytest
 
+import own_clipboard
 import own_desktop
 
 # Before anything can make a window in this thread.
 OUT_OF_SIGHT = own_desktop.move_here()
+try:
+    own_clipboard.install()
+except ImportError:
+    pass                # no tkinter: the tests with windows are skipped
 
 
 class Boxes(object):
@@ -124,6 +130,7 @@ def gui(monkeypatch, tmp_path):
     monkeypatch.setattr(config_mod, "_cache", None)
     assert config_mod.config_path().startswith(str(home))
     monkeypatch.setattr(slurm_runtime, "query_states", lambda *a, **k: {})
+    own_clipboard.TEXT[:] = []
     boxes = Boxes()
     boxes.install(monkeypatch, messagebox)
     for name in ("askopenfilename", "askopenfilenames", "askdirectory", "asksaveasfilename"):
