@@ -1872,6 +1872,8 @@ class CalculationsTab(ttk.Frame):
                   "geometry, {} new recipe(s).".format(
                       s["scanned"], s["imported"], s["molecules"], s["skipped"],
                       s["with_output"], s["reconstructed_xyz"], len(s["new_recipes"])))
+        self._log("Import: {} with constraints or a scan, {} linked to the calculation that "
+                  "they take their geometry from.".format(s["with_constraints"], s["linked"]))
         for err in s["errors"]:
             self._log("  ! " + err)
 
@@ -1888,13 +1890,17 @@ class CalculationsTab(ttk.Frame):
                 rs["changed"], rs["from_files"], rs["from_queue"]))
             self.app.refresh_all_tabs()
         self.on_refresh_status()
-        messagebox.showinfo(
-            "Import calcs",
-            "Imported {} calculation(s) in {} molecule(s) from\n{}\n\n"
-            "{} already present (skipped); {} have outputs ready to harvest; "
-            "{} geometry/geometries reconstructed; {} job id(s) linked.".format(
-                s["imported"], s["molecules"], src, s["skipped"], s["with_output"],
-                s["reconstructed_xyz"], relinked))
+        parts = ["Imported {} calculation(s) and {} new molecule(s) from {}.".format(
+            s["imported"], s["molecules"], src)]
+        for n, what in ((s["skipped"], "were here already"),
+                        (s["with_constraints"], "have constraints or a scan"),
+                        (s["linked"], "are linked to the one they take their geometry from"),
+                        (s["with_output"], "have an output")):
+            if n:
+                parts.append("{} {}.".format(n, what))
+        if s["errors"]:
+            parts.append("{} problem(s), see the log.".format(len(s["errors"])))
+        self.notices.show("import", " ".join(parts), kind="look" if s["errors"] else "good")
 
     # --------------------------------------------------- unattended (dependency chain)
 

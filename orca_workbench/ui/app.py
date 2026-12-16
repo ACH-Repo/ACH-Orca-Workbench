@@ -171,8 +171,9 @@ class App(object):
     def project(self, project):
         self._project = project
         self.history.reset(project)
-        if self.molecules_tab is not None:
-            self.molecules_tab.notices.clear()      # they speak of the old one
+        for tab in (self.molecules_tab, self.__dict__.get("calculations_tab")):
+            if tab is not None:
+                tab.notices.clear()      # they speak of the old one
 
     def _grab_initial_focus(self):
         try:

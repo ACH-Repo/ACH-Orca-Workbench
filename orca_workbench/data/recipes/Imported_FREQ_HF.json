@@ -1,0 +1,9 @@
+{
+  "name": "Imported: FREQ/HF",
+  "calctype": "FREQ",
+  "method_label": "HF",
+  "variant": "imported",
+  "favorite": false,
+  "created_at": "2026-12-16T19:56:33",
+  "template": "! HF STO-3G Freq\n%pal nprocs 2 end\n\n!!##COORDS_SEC##!!\n"
+}

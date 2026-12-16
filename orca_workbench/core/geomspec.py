@@ -569,3 +569,116 @@ def coord_describe(c):
     if val is None or val == "":
         return "{} {} (freeze current)".format(label, atoms)
     return "{} {} = {} {}".format(label, atoms, _fmt(val), _UNIT.get(ctype, ""))
+
+
+# --------------------------------------------------------------------------
+# Reading the block back from an input
+# --------------------------------------------------------------------------
+
+_GEOM = re.compile(r"(?im)^[ \t]*%geom\b")
+_NEXT_BLOCK = re.compile(r"(?m)^[ \t]*[%!*$]")
+_SUB = re.compile(r"(?is)[ \t]*\b(constraints|scan)\b(.*?)\bend\b[ \t]*\n?")
+_BRACED = re.compile(r"\{([^{}]*)\}")
+_SCAN_LINE = re.compile(
+    r"^([BAD])\s+([\d\s]+?)\s*=\s*([-+.\deE]+)\s*,\s*([-+.\deE]+)\s*,\s*(\d+)$", re.IGNORECASE)
+
+
+def _geom_region(text):
+    """(start, end) of the %geom block in `text`, up to the next block; None without one."""
+    m = _GEOM.search(text)
+    if not m:
+        return None
+    after = _NEXT_BLOCK.search(text, m.end())
+    return m.start(), after.start() if after else len(text)
+
+
+def _parse_constraint(inner):
+    """The inside of '{ D 0 1 2 3 180 C }' as a dict, None if it is of another kind."""
+    tok = inner.split()
+    ctype = tok[0].upper() if tok else ""
+    if ctype not in COORD_TYPES or len(tok) < 3 or tok[-1].upper() != "C":
+        return None
+    body = tok[1:-1]
+    if ctype == "C":
+        m = re.match(r"^(\d+)(?::(\d+))?$", body[0]) if len(body) == 1 else None
+        if not m:
+            return None
+        first = int(m.group(1))
+        return {"type": "C", "atoms": list(range(first, int(m.group(2) or first) + 1))}
+    need = n_atoms_for(ctype)
+    if len(body) not in (need, need + 1) or not all(t.isdigit() for t in body[:need]):
+        return None
+    c = {"type": ctype, "atoms": [int(t) for t in body[:need]]}
+    if len(body) > need:
+        if not _is_number(body[need]):
+            return None
+        c["value"] = float(body[need])
+    return c
+
+
+def read_spec(inp_text):
+    # type: (str) -> tuple
+    """(spec, complete) of the constraints and scans in an ORCA input. `complete` is
+    False if there are some that a spec cannot hold, e.g. '{ B * * C }' or a scan over
+    a list of values; those are not in `spec` then."""
+    text = re.sub(r"#[^\n]*", "", (inp_text or "").replace("\r\n", "\n"))
+    region = _geom_region(text)
+    spec, complete = empty_spec(), True
+    if region is None:
+        return spec, complete
+    for m in _SUB.finditer(text, *region):
+        body = m.group(2)
+        if m.group(1).lower() == "constraints":
+            for inner in _BRACED.findall(body):
+                c = _parse_constraint(inner)
+                last = spec["constraints"][-1] if spec["constraints"] else {}
+                if c is None:
+                    complete = False
+                elif c["type"] == "C" and last.get("type") == "C":
+                    last["atoms"] += [a for a in c["atoms"] if a not in last["atoms"]]
+                else:
+                    spec["constraints"].append(c)
+            complete = complete and not _BRACED.sub("", body).strip()
+        else:
+            for line in filter(None, (ln.strip() for ln in body.split("\n"))):
+                s = _SCAN_LINE.match(line)
+                atoms = [int(a) for a in s.group(2).split()] if s else []
+                ctype = s.group(1).upper() if s else ""
+                if not s or len(atoms) != n_atoms_for(ctype) or not (
+                        _is_number(s.group(3)) and _is_number(s.group(4))):
+                    complete = False
+                    continue
+                spec["scans"].append({"type": ctype, "atoms": atoms,
+                                      "start": float(s.group(3)), "end": float(s.group(4)),
+                                      "steps": int(s.group(5))})
+    return spec, complete
+
+
+def without_spec(inp_text):
+    # type: (str) -> str
+    """The input without its constraints and scans, and without a %geom block that
+    held nothing else."""
+    text = (inp_text or "").replace("\r\n", "\n")
+    region = _geom_region(text)
+    if region is None:
+        return text
+    start, end = region
+    block = _SUB.sub("", text[start:end])
+    block = re.sub(r"(?i)\A[ \t]*%geom\s+end\b[ \t]*\n?", "", block)
+    return text[:start] + block + text[end:]
+
+
+def minus(spec, base):
+    # type: (dict, dict) -> Optional[dict]
+    """`spec` without what is in `base` as well (a recipe can bring constraints of its
+    own); None if nothing is left."""
+    def key(item):
+        return (item.get("type"), tuple(_atoms(item)), item.get("value"), item.get("start"),
+                item.get("end"), item.get("steps"))
+    out = {}
+    for name, items, known in (
+            ("constraints", spec.get("constraints") or [], base.get("constraints") or []),
+            ("scans", scans_of(spec), scans_of(base))):
+        have = {key(i) for i in known}
+        out[name] = [i for i in items if key(i) not in have]
+    return None if is_empty(out) else out

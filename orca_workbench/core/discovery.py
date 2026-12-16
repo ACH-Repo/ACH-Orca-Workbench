@@ -22,6 +22,7 @@ import os
 import re
 
 from orca_workbench.core import coords as coords_mod
+from orca_workbench.core import geomspec
 from orca_workbench.core import inputs as inputs_mod
 from orca_workbench.core import provenance as provenance_mod
 from orca_workbench.core.inputs import Recipe, COORDS_PLACEHOLDER, safe_path_component
@@ -151,6 +152,21 @@ _RUNTYPE_HINTS = [  # order matters: first hit wins
 ]
 
 
+_XYZFILE = re.compile(r"(?im)^[ \t]*\*[ \t]*xyzfile[ \t]+[+-]?\d+[ \t]+\d+[ \t]+(\S.*?)[ \t]*$")
+_MOINP = re.compile(r'(?im)^[ \t]*%moinp[ \t]+"([^"]+)"')
+
+
+def _extra_keywords(inp_text, recipe):
+    """What the `!` line has in addition to the recipe's, None if nothing. Only if it
+    has all of the recipe's as well: otherwise the recipe was changed since."""
+    mine, its = _keyword_line(inp_text).split(), _keyword_line(recipe.template).split()
+    have = {t.lower() for t in mine}
+    known = {t.lower() for t in its} | {"moread"}
+    if not its or any(t.lower() not in have for t in its):
+        return None
+    return " ".join(t for t in mine if t.lower() not in known) or None
+
+
 def _keyword_line(inp_text):
     for ln in inp_text.splitlines():
         s = ln.strip()
@@ -194,7 +210,15 @@ def recipe_from_inp(inp_text):
         block = inputs_mod.extract_coords_section(inp_text)
         template = inp_text.replace(block, COORDS_PLACEHOLDER)
     except ValueError:
-        template = inp_text  # no xyz block (e.g. xyzfile); keep as-is
+        template = _XYZFILE.sub(COORDS_PLACEHOLDER, inp_text, count=1)
+    # The orbitals another calculation left, like the constraints below, belong to
+    # this one input and not to a recipe.
+    template = re.sub(r'(?im)^[ \t]*%moinp\b[^\n]*\n?', "", template)
+    template = re.sub(r"(?im)^([ \t]*!.*?)[ \t]+MOREAD\b", r"\1", template)
+    if geomspec.read_spec(template)[1]:
+        # Constraints belong to this one molecule; import_dir keeps them on its
+        # calculation. What cannot be read stays where it is.
+        template = geomspec.without_spec(template)
     kw = _keyword_line(inp_text)
     calctype = _infer_calctype(kw.upper())
     method = _infer_method_label(kw)
@@ -338,7 +362,9 @@ def import_dir(project, src_dir, save_recipe=None, category="imported",
     existing_inps = {c.inp_path for c in project.planned_calcs if c.inp_path}
     existing_mols = {m.filename for m in project.molecules}
     summary = {"scanned": 0, "imported": 0, "skipped": 0, "with_output": 0,
-               "molecules": 0, "reconstructed_xyz": 0, "new_recipes": {}, "errors": []}
+               "molecules": 0, "reconstructed_xyz": 0, "new_recipes": {}, "errors": [],
+               "with_constraints": 0, "linked": 0}
+    added, calctypes = [], {r.name: r.calctype for r in existing_recipes or ()}
 
     inp_paths = []
     for dirpath, _dirs, files in os.walk(src_dir):
@@ -448,6 +474,13 @@ def import_dir(project, src_dir, save_recipe=None, category="imported",
                 summary["new_recipes"][recipe.name] = recipe
                 if save_recipe is not None:
                     save_recipe(recipe)
+            calctypes[recipe.name] = recipe.calctype
+            spec, complete = geomspec.read_spec(rec["inp_text"])
+            spec = geomspec.minus(spec, geomspec.read_spec(recipe.template)[0])
+            if not complete and not is_new:
+                summary["errors"].append("{}: it has constraints or a scan of a kind that cannot "
+                                         "be taken over".format(rec["inp_rel"]))
+            summary["with_constraints"] += bool(spec)
             # geometry: each .inp embeds its own coords, so file:<inp> rebuilds it
             # exactly; honour an explicit provenance "initial".
             geosrc = "initial" if prov.get("geometry_source") == "initial" \
@@ -463,11 +496,83 @@ def import_dir(project, src_dir, save_recipe=None, category="imported",
                 category=cat, geometry_source=geosrc, exported=True, inp_path=rec["inp_rel"],
                 slurm_path=(os.path.relpath(slurm_abs, root).replace("\\", "/")
                             if os.path.isfile(slurm_abs) else None),
-                job_id=job_id,
+                job_id=job_id, geom_spec=spec,
+                extra_keywords=_extra_keywords(rec["inp_text"], recipe),
                 rundir=os.path.relpath(rec["rundir_abs"], root).replace("\\", "/")))
+            added.append((rec, project.planned_calcs[-1]))
             summary["imported"] += 1
 
+    summary["linked"], problems = _link_parents(
+        project, added, lambda c: calctypes.get(c.recipe_name, ""))
+    summary["errors"] += problems
     return summary
+
+
+def _same_tail(a, b):
+    """How many folders two paths have in common, counted from their ends."""
+    n = 0
+    for x, y in zip(reversed(a), reversed(b)):
+        if x.lower() != y.lower():
+            break
+        n += 1
+    return n
+
+
+def _calc_that_writes(path, rundir_abs, root, calcs):
+    """The calculation whose run folder holds `path`, a file named in an input. The
+    input may come from another computer, so if the path itself leads nowhere, the
+    folder that agrees best with it counts: .../calcs/x/gen/OPT/pbe/x.xyz."""
+    path = path.strip().strip('"').replace("\\", "/")
+    stem = os.path.splitext(path.rsplit("/", 1)[-1])[0]
+    folder = path.rsplit("/", 1)[0] if "/" in path else "."
+    here = [c for c in calcs if c.rundir
+            and os.path.splitext(os.path.basename(c.inp_path or ""))[0] == stem]
+    absolute = os.path.normcase(os.path.normpath(os.path.join(rundir_abs, folder)))
+    for c in here:
+        if os.path.normcase(os.path.normpath(os.path.join(root, c.rundir))) == absolute:
+            return c
+    parts = [p for p in folder.split("/") if p and p != "."]
+    ranked = sorted(((_same_tail(parts, c.rundir.split("/")), c.id, c) for c in here),
+                    reverse=True)
+    if ranked and ranked[0][0] and (len(ranked) == 1 or ranked[1][0] < ranked[0][0]):
+        return ranked[0][2]
+    return None
+
+
+def _link_parents(project, recs, calctype_of):
+    """Restore the links between imported calculations: the one whose geometry an
+    input reads (`* xyzfile`, or the provenance says "parent:" and the molecule has
+    one optimisation), and the one whose orbitals it starts from (%moinp). `recs` are
+    (record, calc) pairs. Returns (number linked, problems)."""
+    root, calcs, n, problems = project.root(), project.planned_calcs, 0, []
+    for rec, calc in recs:
+        orbitals = _MOINP.search(rec["inp_text"])
+        if orbitals:
+            source = _calc_that_writes(orbitals.group(1), rec["rundir_abs"], root, calcs)
+            if source is not None and source is not calc:
+                calc.orbital_source = "parent:" + source.id
+            else:
+                problems.append("{}: the calculation that it takes its orbitals from was not "
+                                "found".format(rec["inp_rel"]))
+        reads = _XYZFILE.search(rec["inp_text"])
+        said = str((rec["prov"] or {}).get("geometry_source") or "")
+        if not reads and not said.startswith("parent:"):
+            continue
+        if reads:
+            parent = _calc_that_writes(reads.group(1), rec["rundir_abs"], root, calcs)
+        else:
+            opts = [c for c in calcs if c.molecule_filename == calc.molecule_filename
+                    and calctype_of(c).upper().startswith("OPT")]
+            opts = [c for c in opts if c.category == calc.category] or opts
+            parent = opts[0] if len(opts) == 1 else None
+        if parent is None or parent is calc:
+            problems.append("{}: the calculation that it takes its geometry from was not "
+                            "found".format(rec["inp_rel"]))
+            continue
+        calc.parent_id = parent.id
+        calc.geometry_source = "parent:" + parent.id
+        n += 1
+    return n, problems
 
 
 def match_parents_by_recipe(selected, all_calcs, recipe_name):
