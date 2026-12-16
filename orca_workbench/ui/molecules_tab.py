@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import List, Optional
 
 from orca_workbench import APP_NAME
+from orca_workbench.core import calc_fields
 from orca_workbench.core import config as config_mod
 from orca_workbench.core import coords as coords_mod
 from orca_workbench.core import geometry_edit
@@ -28,6 +29,7 @@ from orca_workbench.ui import geometry_trip
 from orca_workbench.ui import notice
 from orca_workbench.ui import starting as starting_mod
 from orca_workbench.ui.depict import smiles_to_photoimage
+from orca_workbench.ui.mixed import DIFFERENT, make_room
 from orca_workbench.ui.modal import fit_to_content, make_modal
 from orca_workbench.ui.shortcuts import (forget_edits, install_text_shortcuts,
                                          install_tree_shift_select)
@@ -106,6 +108,12 @@ class MoleculesTab(ttk.Frame):
         # Row whose charge the user is entering for the first time (it was unknown):
         # the multiplicity follows the number of electrons until it is typed itself.
         self._auto_mult_row = None  # type: Optional[str]
+        # Several rows selected: the molecules the form writes to, and which of its
+        # fields they do not agree on.
+        self._batch = []            # type: List[Molecule]
+        self._batch_differing = set()
+        self._batch_atoms = {}
+        self._batch_unknown = []    # type: List[Molecule]
         self._form_of = None        # the molecule the fields show
         # Molecules whose .xyz comment line is behind the record (see _sync_comments).
         self._comment_behind = []
@@ -270,14 +278,22 @@ class MoleculesTab(ttk.Frame):
         _gst = ("Used instead of the SMILES when coordinates are made, e.g. with Mg in place "
                 "of a metal that RDKit does not know.")
         tip(lab, _gst); tip(ent, _gst)
-        lab, ent = self._field_row(edit, 8, "Charge:", self.charge_var, width=8)
+        lab, ent = self._field_row(edit, 8, "Charge:", self.charge_var, width=12)
+        self._batch_vars = {"charge": self.charge_var, "mult": self.mult_var,
+                            "comment": self.comment_var}
+        self._batch_entries = {"charge": ent}
         _ct = ("Total charge of the molecule, e.g. -1 for acetate.")
         tip(lab, _ct); tip(ent, _ct)
-        lab, ent = self._field_row(edit, 10, "Multiplicity:", self.mult_var, width=8)
+        lab, ent = self._field_row(edit, 10, "Multiplicity:", self.mult_var, width=12)
+        self._batch_entries["mult"] = ent
         _mt = ("Number of unpaired electrons plus one: 1 = all paired, 2 = radical, 3 = "
                "triplet.")
         tip(lab, _mt); tip(ent, _mt)
         lab, ent = self._field_row(edit, 12, "Comment:", self.comment_var)
+        self._batch_entries["comment"] = ent
+        for field, e in self._batch_entries.items():
+            make_room(e, self._batch_vars[field], lambda f=field: f in self._batch_differing,
+                      lambda text, f=field: self._show_in(self._batch_vars[f], text))
         _ctt = ("A note for yourself. It is kept in the .xyz file, and ORCA ignores it.")
         tip(lab, _ctt); tip(ent, _ctt)
 
@@ -397,8 +413,9 @@ class MoleculesTab(ttk.Frame):
         return mols
 
     def refresh(self):
-        sel = self._focus_filename
         several = self.tree.selection()
+        sel = self._focus_filename or (several[0] if len(several) == 1 else None)
+        self._focus_filename = sel
         self.tree.delete(*self.tree.get_children())
         for mol in self._sorted_molecules():
             if self.tree.exists(mol.filename):
@@ -428,7 +445,7 @@ class MoleculesTab(ttk.Frame):
             if len(several) > 1:
                 self.tree.selection_set(several)
                 self._draft = None
-                self._enter_multi_select_mode(len(several))
+                self._enter_multi_select_mode()
             elif self._draft is None:
                 self._enter_drafting_mode()
             else:
@@ -475,7 +492,7 @@ class MoleculesTab(ttk.Frame):
         # Multi-select mode.
         self._focus_filename = None
         self._draft = None
-        self._enter_multi_select_mode(n)
+        self._enter_multi_select_mode()
 
     def _enter_drafting_mode(self):
         """Discard any current draft and start a fresh blank one bound to the form."""
@@ -495,24 +512,96 @@ class MoleculesTab(ttk.Frame):
         self._set_preview("(not generated yet — draft)")
         self._update_depiction("")
 
-    def _enter_multi_select_mode(self, n):
-        # type: (int) -> None
-        """Multiple rows selected — lock the form, indicate bulk-action mode."""
+    def _enter_multi_select_mode(self):
+        """Several rows selected: charge, multiplicity and comment can be changed for all
+        of them that are not locked. The other fields belong to one molecule."""
+        chosen = [self.app.project.molecule_by_filename(i) for i in self.tree.selection()]
+        chosen = [m for m in chosen if m is not None]
+        mols = self._batch = [m for m in chosen if not m.locked]
+        self._batch_atoms = {}
+        self._batch_unknown = [m for m in mols if m.charge_unknown]    # the multiplicity follows
+        for v in (self.name_var, self.filename_var, self.smiles_var, self.gen_smiles_var):
+            self._show_in(v, "")
+        self._set_form_state("disabled")
+        for field in self._batch_entries:
+            self._show_common(field, mols or chosen)
+            self._batch_entries[field].configure(state="normal" if mols else "disabled")
+        self._form_of = None
+        forget_edits(self._edit_frame)
+        self._update_notes(None)
+        n, locked = len(chosen), len(chosen) - len(mols)
+        self._edit_frame.configure(text="Edit {} selected molecules{}".format(
+            n, "" if not locked else " (all locked - Ctrl+L to unlock)" if not mols else
+            " ({} locked, left out)".format(locked)))
+        self._set_preview("(several rows selected)")
+        self._update_depiction("")
+
+    def _show_in(self, var, text):
+        """Put text into a field without writing it to a molecule."""
         self._suppress_field_writes = True
         try:
-            for v in (self.name_var, self.filename_var, self.smiles_var,
-                      self.gen_smiles_var, self.charge_var, self.mult_var, self.comment_var):
-                v.set("")
+            var.set(text)
         finally:
             self._suppress_field_writes = False
-        self._set_form_state("disabled")
-        self._update_notes(None)
-        self._edit_frame.configure(
-            text="{} molecules selected — click a single row to edit, "
-                 "or use Remove / Generate XYZ for bulk actions".format(n)
-        )
-        self._set_preview("(multi-selection — select a single row to preview its XYZ)")
-        self._update_depiction("")
+
+    def _show_common(self, field, mols):
+        value = calc_fields.common([
+            m.comment if field == "comment" else str(m.multiplicity) if field == "mult" else
+            "" if m.charge_unknown else str(m.charge) for m in mols])
+        if value is calc_fields.DIFFERS:
+            self._batch_differing.add(field)
+            value = DIFFERENT
+        else:
+            self._batch_differing.discard(field)
+        self._show_in(self._batch_vars[field], value)
+
+    def _take_batch(self, field):
+        """Write charge, multiplicity or comment to all selected molecules."""
+        mols, text = self._batch, self._batch_vars[field].get()
+        if field != "comment":
+            try:
+                number = int(text)
+            except ValueError:
+                return                  # "-" on the way to "-3"
+            if field == "mult" and number < 1:
+                return
+        odd = []
+        with self._step("change of {} of {}".format(self._FIELD_NAMES[field], _many(mols)),
+                        key=("molecules", tuple(id(m) for m in mols), field)):
+            for m in mols:
+                if field == "comment":
+                    m.comment = text
+                    continue
+                atoms = self._batch_atoms.get(id(m))
+                if atoms is None:
+                    atoms = self._batch_atoms[id(m)] = self._atoms_of(m)
+                if field == "mult":
+                    m.multiplicity = number
+                else:
+                    m.charge, m.charge_unknown = number, False
+                    if atoms and any(u is m for u in self._batch_unknown):
+                        m.multiplicity = species_mod.lowest_multiplicity(atoms, number)
+                geometry_edit.settle(m, atoms)
+                if atoms and not species_mod.multiplicity_fits(atoms, m.charge, m.multiplicity):
+                    odd.append(m)
+        self._batch_differing.discard(field)
+        if field == "mult":
+            self._batch_unknown = []
+        elif field == "charge":
+            self._show_common("mult", mols)
+        for m in mols:
+            if m.generated:
+                self._sync_comments(m)
+            if field == "charge":
+                self.trips.charge_given(m)
+            self._update_row(m)
+        self._update_charge_bar()
+        self.app.mark_dirty()
+        self._show_charge_note("" if not odd else "The multiplicity does not fit the electrons "
+                               "of {}{}.".format(
+                                   ", ".join(m.filename for m in odd[:3]),
+                                   " and {} more".format(len(odd) - 3) if len(odd) > 3 else ""))
+        self.app.set_status("Changed {} of {}.".format(self._FIELD_NAMES[field], _many(mols)))
 
     def _set_form_state(self, state):
         # type: (str) -> None
@@ -525,6 +614,8 @@ class MoleculesTab(ttk.Frame):
         """When a single (locked) molecule is selected, grey out its edit fields so
         they can't be changed until it's unlocked (Ctrl+L). Called on selection and
         whenever a lock is toggled."""
+        if len(self.tree.selection()) > 1:
+            self._enter_multi_select_mode()
         if len(self.tree.selection()) != 1 or self._draft is not None:
             return
         mol = self.app.project.molecule_by_filename(self._focus_filename)
@@ -564,7 +655,9 @@ class MoleculesTab(ttk.Frame):
                 if mol.generated:
                     self._sync_comments(mol)
                 self.trips.went_back(mol)
-        if outcome.step.tab == "molecules":
+        # Rows that are selected stay selected, also those this step did not touch.
+        if outcome.step.tab == "molecules" and \
+                not set(outcome.rows) <= set(self.tree.selection()):
             self.select_rows(outcome.rows)
 
     def _select_all(self, _event=None):
@@ -575,6 +668,8 @@ class MoleculesTab(ttk.Frame):
 
     def _populate_form_from(self, mol):
         # type: (Molecule) -> None
+        self._batch = []
+        self._batch_differing.clear()
         self._suppress_field_writes = True
         try:
             self.name_var.set(mol.name)
@@ -609,12 +704,15 @@ class MoleculesTab(ttk.Frame):
                                                                mol.multiplicity):
                     charge = geometry_edit.describe_charge(mol, atoms)
         self._smiles_note_text.set(smiles)
-        self._charge_note_text.set(charge)
         if smiles:
             self._smiles_note.grid(row=5, column=1, sticky=tk.EW, padx=4)
         else:
             self._smiles_note.grid_remove()
-        if charge:
+        self._show_charge_note(charge)
+
+    def _show_charge_note(self, text):
+        self._charge_note_text.set(text)
+        if text:
             self._charge_note.grid(row=11, column=1, sticky=tk.W, padx=4)
         else:
             self._charge_note.grid_remove()
@@ -699,6 +797,10 @@ class MoleculesTab(ttk.Frame):
 
     def _on_field_change(self, field=None):
         if self._suppress_field_writes:
+            return
+        if self._batch:
+            if field in self._batch_vars:
+                self._take_batch(field)
             return
         target = self._current_target()
         if target is None:

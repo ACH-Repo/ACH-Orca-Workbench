@@ -335,3 +335,51 @@ def test_different_scans_stay_unless_replaced(gui, tab):
     w._save()
     assert a.geom_spec["scans"] == [scan] and b.geom_spec["scans"] == []
     assert "value" not in b.geom_spec["constraints"][0]
+
+
+# ------------------------------------------------------ several molecules
+
+def test_charge_multiplicity_and_comment_of_several_molecules(gui):
+    a = add_molecule(gui, "a", charge_unknown=True)
+    b = add_molecule(gui, "b", charge=1, multiplicity=2, comment="old")
+    c = add_molecule(gui, "c", charge=2)
+    c.locked = True
+    t = on_tab(gui, "molecules_tab")
+    t.refresh()
+    select(gui, t, "a", "b", "c")
+    assert "Edit 3 selected molecules (1 locked, left out)" == t._edit_frame["text"]
+    assert (t.charge_var.get(), t.name_var.get()) == (DIFFERENT, "")
+    entry = t._batch_entries["charge"]
+    focus(gui, entry)
+    assert t.charge_var.get() == ""
+    entry.insert(0, "-")                            # not a number yet
+    assert a.charge_unknown and b.charge == 1
+    entry.insert("end", "2")
+    assert (a.charge, a.charge_unknown, b.charge, c.charge) == (-2, False, -2, 2)
+    # nobody had said anything about a: the lowest multiplicity that fits; b keeps its own
+    assert a.multiplicity == 1 and b.multiplicity == 2 and t.mult_var.get() == DIFFERENT
+    assert "does not fit the electrons of b." in t._charge_note_text.get()
+    t._batch_entries["mult"].delete(0, "end")
+    t.mult_var.set("1")
+    assert b.multiplicity == 1 and not t._charge_note_text.get()
+    t.comment_var.set("both")
+    assert (a.comment, b.comment, c.comment) == ("both", "both", "")
+    for _ in range(3):
+        gui.app.on_undo()
+    assert a.charge_unknown and (b.charge, b.multiplicity, b.comment) == (1, 2, "old")
+    assert t.charge_var.get() == DIFFERENT and len(t.tree.selection()) == 3
+    select(gui, t, "b")
+    assert t.charge_var.get() == "1" and t.name_var.get() == "b"
+    assert (a.name, b.name) == ("a", "b")
+
+
+def test_only_locked_molecules(gui):
+    for n in ("a", "b"):
+        add_molecule(gui, n).locked = True
+    t = on_tab(gui, "molecules_tab")
+    t.refresh()
+    select(gui, t, "a", "b")
+    assert "all locked" in t._edit_frame["text"] and t.charge_var.get() == "0"
+    assert str(t._batch_entries["charge"]["state"]) == "disabled"
+    t._toggle_lock_selected()
+    assert str(t._batch_entries["charge"]["state"]) == "normal"

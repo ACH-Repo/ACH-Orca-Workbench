@@ -48,6 +48,7 @@ from orca_workbench.core.project import Molecule, PlannedCalc, new_calc_id
 from orca_workbench.ui import extprog as extprog_mod
 from orca_workbench.ui import notice, results_dialog
 from orca_workbench.ui.add_dialog import AddDialog
+from orca_workbench.ui.mixed import DIFFERENT, make_room
 from orca_workbench.ui.modal import make_modal
 from orca_workbench.ui.plot_window import LivePlotWindow
 from orca_workbench.ui.progress import ProgressDialog
@@ -57,8 +58,6 @@ from orca_workbench.ui.tooltip import tip
 # Sentinel job id for jobs run by the local runner (vs a numeric SLURM id).
 LOCAL_JOB = "local"
 
-# In a field of "Edit selected calculations": the selected ones do not agree.
-DIFFERENT = "(different)"
 ALWAYS = "(always)"     # no condition
 FIELD_NAMES = {"molecule": "molecule", "recipe": "recipe", "category": "category",
                "geometry": "starting geometry", "parent": "starting geometry",
@@ -515,23 +514,16 @@ class CalculationsTab(ttk.Frame):
         self._load_editor()
 
     def _entry(self, parent, var, field):
-        """A text field that writes while it is typed in. DIFFERENT makes room for what
-        is typed, and comes back if nothing was."""
+        """A text field that writes while it is typed in."""
         e = ttk.Entry(parent, textvariable=var)
 
-        def shown(text):
+        def show(text):
             self._suppress = True
             try:
                 var.set(text)
             finally:
                 self._suppress = False
-
-        def leave(_event):
-            if e.instate(["!disabled"]) and field in self._differing:
-                shown(DIFFERENT)
-        e.bind("<FocusIn>", lambda ev: shown("") if var.get() == DIFFERENT and
-               e.instate(["!disabled"]) else None)
-        e.bind("<FocusOut>", leave)
+        make_room(e, var, lambda: field in self._differing, show)
         var.trace_add("write", lambda *_: self._on_field_change(field))
         return e
 
@@ -1330,7 +1322,8 @@ class CalculationsTab(ttk.Frame):
             return
         rows = [i for i in outcome.rows if self.tree.exists(i)]
         if rows:
-            self.tree.selection_set(rows)
+            if not set(rows) <= set(self.tree.selection()):     # else all of them stay selected
+                self.tree.selection_set(rows)
             self.tree.see(rows[-1])
             self.tree.see(rows[0])
         self._load_editor()             # also if these rows were selected before
