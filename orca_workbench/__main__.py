@@ -74,6 +74,7 @@ def _print_usage():
     print("                      changing it. With --apply the project file is written as")
     print("                      well, after a copy has been put beside it; that needs the")
     print("                      project to be closed in Orcastrator. Nothing is submitted.")
+    print("  --ai-guide          Print the guide to projects and macros for AI agents.")
     print("  --archive_export PROJECT.orcast")
     print("                      Headless, no GUI: bundle the project (project.orcast +")
     print("                      calcs/ + XYZ_INI/ + TRANSFORM/) into one archive, first")
@@ -172,6 +173,11 @@ def _cli():
         print(msg)
         sys.exit(1 if msg.startswith("error") else 0)
 
+    if "--ai-guide" in sys.argv:
+        from orca_workbench.core.project_summary import ai_guide
+        sys.stdout.write(ai_guide())
+        sys.exit(0)
+
     if "--macro" in sys.argv:
         paths = [a for a in sys.argv[1:] if not a.startswith("-")]
         if len(paths) != 2:
@@ -245,7 +251,7 @@ def _cli():
 
 # Flags that do their work in the terminal and exit; `_gui` never detaches them.
 _HEADLESS_FLAGS = ("--help", "-h", "--version", "-V", "--check-backends", "--run",
-                   "--execute_project", "--archive_export", "--macro")
+                   "--execute_project", "--archive_export", "--macro", "--ai-guide")
 
 
 def _gui():

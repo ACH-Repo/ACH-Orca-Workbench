@@ -283,10 +283,13 @@ o.change(recipe="OPT a", category="z")''', line=4)
 
 @pytest.mark.parametrize("source, text", [
     ('project.recipe("OPT c")', 'There is no recipe "OPT c". Did you mean "OPT'),
-    ('project.molecule("aa")', 'There is no molecule "aa". Did you mean "a"?'),
+    ('project.recipe("wB97M-V")', 'There is no recipe "wB97M-V". There are 5: "OPT a", "OPT b"'),
+    ('project.molecule("aa")', 'There is no molecule "aa". There are 2: "a", "b".'),
     ('m.add_calc("OPT a", constraints=[("B", 0, 9)])',
      "Constraint 1: atom index 9 is out of range (0..3). Atom numbers start at 0"),
     ('m.add_calc("OPT a", constraints=[("X", 0, 9)])', "is no constraint. Write it like"),
+    ('m.add_calc("OPT a", constraints=[("B", 1, 2), ("B", 2, 1, 1.5)])',
+     "this bond is held already, at another value"),
     ('m.add_calc("OPT a", constraints=[("D", 0, 1, 2)])', "D needs 4 atoms"),
     ('m.add_calc("OPT a", constraints=[("B", 0, 1.0)])', "must be a whole number, not 1.0"),
     ('m.add_calc("OPT a", constraints=[("B", 0, 1, "two")])', "cannot evaluate 'two'"),
@@ -304,6 +307,14 @@ def test_errors_say_what_to_do(w, source, text):
     w.molecule("b")
     assert text in w.fails('m = project.molecule("a")\n\n' + source, line=3)
     assert w.error["code"] == source
+
+
+def test_a_constraint_given_twice_is_one(w):
+    w.molecule("a", PEROXIDE)
+    add = 'm = project.molecule("a")\no = m.add_calc("OPT a")\n' \
+          'o.change(constraints=o.constraints + [("B", 1, 2, 1.5)])'
+    w.run(add, apply=True)
+    assert w.run(add).empty
 
 
 def test_where_an_error_is(w):

@@ -84,7 +84,9 @@ class Run(object):
         self._result = None
         self._dir = tempfile.mkdtemp(prefix="orcastrator_macro_")
         task = {"source": source, "path": os.path.abspath(path), "project": project.to_dict(),
-                "project_path": project.path, "states": states or {},
+                # The macro runs in its own folder, where a relative path means another file.
+                "project_path": os.path.join(os.path.abspath(project.root()), os.path.basename(
+                    project.path or "project")), "states": states or {},
                 "recipes": [r.to_dict() for r in recipes]}
         with open(self._file("in.json"), "w", encoding="utf-8") as f:
             json.dump(task, f)

@@ -95,7 +95,7 @@ def test_an_error_names_the_line_and_can_be_corrected(gui, macro):
     w = macro('print("first")\nproject.recipe("nothing like it")\n')
     assert run(gui, w) == "error"
     assert texts(w)[0] == "Nothing has changed. Line 2:"
-    assert texts(w)[1] == 'There is no recipe "nothing like it".'
+    assert texts(w)[1].startswith('There is no recipe "nothing like it". There are ')
     assert w.text.tag_ranges("wrong")[0].string == "2.0"
     assert macro_run.fingerprint(gui.project) == before and not gui.boxes.seen
     buttons(w)["Run again"].invoke()                    # the same text once more

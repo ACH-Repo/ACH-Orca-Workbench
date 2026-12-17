@@ -17,6 +17,6 @@ for calc in project.calculations:
 # # are looked up in the folder of this macro.
 # for name, charge in (("acid.xyz", 0), ("base.xyz", -1)):
 #     mol = project.add_molecule(name, charge=charge)
-#     opt = mol.add_calc("OPT fast (r2SCAN-3c)", category="fixed",
+#     opt = mol.add_calc("DEFAULT OPT (B3LYP)", category="fixed",
 #                        constraints=[("B", 0, 1, 1.02)])
-#     opt.derive("FREQ (B3LYP)")
+#     opt.derive("DEFAULT FREQ (B3LYP)")

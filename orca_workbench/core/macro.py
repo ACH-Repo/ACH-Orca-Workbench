@@ -53,10 +53,20 @@ _UNCHANGED = _Unchanged()
 # ---------------------------------------------------------------------- helpers
 
 def _unknown(what, name, names):
-    """There is no such thing; the closest names help with a typing error."""
-    close = difflib.get_close_matches(str(name), names, n=3, cutoff=0.5)
-    return MacroError('There is no {} "{}".{}'.format(what, name, " Did you mean {}?".format(
-        " or ".join('"{}"'.format(c) for c in close)) if close else ""))
+    """There is no such thing. The closest names help with a typing error, and a short list
+    is named as a whole."""
+    close = difflib.get_close_matches(str(name), names, n=3, cutoff=0.7)
+
+    def quoted(some):
+        return ['"{}"'.format(n) for n in some]
+    if close:
+        more = " Did you mean {}?".format(" or ".join(quoted(close)))
+    elif not names:
+        more = " The project has none."
+    else:
+        more = " There are {}: {}{}.".format(
+            len(names), ", ".join(quoted(names[:8])), ", ..." if len(names) > 8 else "")
+    return MacroError('There is no {} "{}".{}'.format(what, name, more))
 
 
 def _whole(value, what):
@@ -123,6 +133,12 @@ def _constraints(given):
                                      for a in rest[:n]]}
         if len(rest) > n and rest[n] is not None:
             c["value"] = _value(rest[n], repr(item))
+        if c in out:
+            continue                # a macro that adds one to the list may run twice
+        if kind != "C" and any(o["type"] == kind and o["atoms"] in (c["atoms"], c["atoms"][::-1])
+                               for o in out):
+            raise MacroError("{!r}: this {} is held already, at another value.".format(
+                item, {"B": "bond", "A": "angle", "D": "dihedral"}[kind]))
         out.append(c)
     return out
 

@@ -79,6 +79,19 @@ def test_apply_writes_the_project_and_a_copy_of_the_old_one(world):
     assert len(glob.glob(os.path.join(p.root(), "p_*_before_macro.orcast"))) == 1
 
 
+def test_paths_as_they_are_typed(world, monkeypatch):
+    """Relative to the folder one is in, while the macro runs in its own."""
+    run, path = world
+    monkeypatch.chdir(os.path.dirname(os.path.dirname(path)))
+    os.makedirs("m")
+    with open("m/m.py", "w") as f:
+        f.write("print(project.folder)\nprint(len(project.molecule('old').atoms))\n"
+                "project.add_molecule(project.folder + '/a.xyz', charge=0)")
+    said = []
+    assert macro_cli.run("m/m.py", os.path.join("p", "p.orcast"), say=said.append) == 0
+    assert said[0].endswith("{}\n3".format(os.path.dirname(os.path.realpath(path))))
+
+
 def test_errors(world):
     run, path = world
     before = _files(path)

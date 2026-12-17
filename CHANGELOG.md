@@ -27,6 +27,17 @@ commit messages and in `CLAUDE.md`.
   window and changes nothing. With `--apply` it writes the project file, after a copy
   of it has been put beside it, and refuses while the project is open in Orcastrator.
 
+**For AI agents**
+
+- **Macro > Copy project summary** puts on the clipboard what an agent needs to know: the
+  folder, the molecules, calculations and recipes, and the numbered atoms of the selected
+  molecules. Long lists are cut, and it says what was left out. Of the settings only cores
+  and memory per core are in it.
+- **Macro > Copy guide for AI agents**, or `orca-workbench --ai-guide`: how a project is laid
+  out, how charge and multiplicity belong into an .xyz, all commands of a macro with
+  examples, and what an agent must not do. It comes with the package
+  (`orca_workbench/data/ai_guide.md`), and the tests run every example in it.
+
 **Results are safe**
 
 - `submit_all.sh`, started by hand, skips a folder that holds a finished result and

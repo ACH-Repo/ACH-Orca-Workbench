@@ -1162,6 +1162,33 @@ off the core path and gracefully degradable.
   had finished before. Run 4: one core function instead of `_build_one`
   (`ui/calculations_tab.py`) and `_write_inp` (`core/project_runner.py`).
 
+- **Dialog rework, run 4 of 4: macros, and what an AI agent needs** (same branch,
+  2026-12-17). Christian: "modern AI users can use the convenient option with an agent as
+  an intermediary", with "an AI agent manual ... integrated into the software itself".
+  (a) **Commands**: `core/macro.py` (`Project`, `Molecule`, `Calculation`, `Recipe` are
+  views; only the public names are the interface). They call the same functions as the
+  windows (`core/batch_add.py`, `calc_fields.py`, `structures.py`). A new command must be in
+  the table of `data/ai_guide.md`: `tests/test_ai_guide.py` compares the two by name and
+  arguments and runs every example in the guide. There is none to submit, build, cancel or
+  delete, on purpose.
+  (b) **How it runs**: `core/macro_run.py` starts a child process with a COPY of the project;
+  `core/macro_changes.py` compares copy and original and takes over only what it knows
+  (new molecules and calculations, changed fields of planned ones, .xyz files in `XYZ_INI`),
+  in one undo step. This protects the project. It is not a sandbox, and the window says so.
+  The child works in the folder of the macro: give it absolute paths.
+  (c) `--macro FILE PROJECT [--apply]` (`core/macro_cli.py`). Whether the project is open is
+  told by a note in `~/.orca_workbench_open/` (`core/open_projects.py`).
+  (d) **State of a calculation**: `core/calc_state.py`, for the table and for macros.
+  (e) **Copy project summary / guide**: `core/project_summary.py`. The guide has one source,
+  `data/ai_guide.md`, at most 250 lines, ASCII. The summary never contains settings except
+  cores and memory, and no e-mail address.
+  (f) `submit_all.sh` skips finished folders (`--replace` submits all). Changing charge or
+  multiplicity sets built, unsubmitted calculations back to "not built"
+  (`structures.outdate_inputs`).
+  (g) **Still writing into the program's own recipe folder** (Christian decides): editing a
+  built-in recipe on the Recipes tab (it saves while typing, the star included) and deleting
+  one. At the next install such a change is lost.
+
 ## Open work / TODO
 - **MoloM side of the round trip** (found 2026-12-16, Christian decides; nothing
   was changed there): write charge and multiplicity into the .xyz (the JSON
@@ -1169,6 +1196,8 @@ off the core path and gracefully degradable.
   already understood here); put formal charges into its SMILES and do not fill
   in missing H; open an .xyz with 0 atoms as an empty scene, without the error
   box, when a round trip is asked for.
+- **Headless and macros**: the Workflow graph cannot be changed by a macro; Transform and
+  Combine neither. Build them in the Workflow tab.
 - **Hard-coded greys**: about 70 labels have one (`foreground="#444"` to `"#999"`);
   the 34 darkest, `#444` to `#666`, are hardly readable on Dark and Boombox.
   Replace by `style="Muted.TLabel"`.

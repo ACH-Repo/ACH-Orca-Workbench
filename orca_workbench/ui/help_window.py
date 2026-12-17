@@ -179,6 +179,17 @@ TABLES_AND_KEYS = [
         "Ctrl+Enter submits them, or runs them on this computer where there is no SLURM.",
         "F5 asks SLURM for the state of the jobs.",
     ]),
+    ("Macros", [
+        "A macro is a short Python file that adds molecules and calculations, or changes "
+        "planned ones. Macro > New macro... starts from an example with comments.",
+        "Macro > Run macro... shows its text, then what it would change. Nothing changes "
+        "before Apply, and one Ctrl+Z takes all of it back. A macro cannot submit.",
+        "The preview protects the project, not your computer: code in a macro that writes or "
+        "deletes files does so as soon as it runs. Run only macros you trust.",
+        "An AI agent can write one for you. Give it the two texts under Macro > Copy project "
+        "summary and Copy guide for AI agents. Select the molecules first whose atoms it has to "
+        "know.",
+    ]),
     ("Recipes", [
         "Changes are saved at once. Double-click opens the file in the text editor.",
         "Ctrl+C copies the selected recipes. Ctrl+V pastes them into the folder \"recipes\" "

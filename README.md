@@ -24,6 +24,8 @@ Orcastrator turns the usual "write an input file, scp it, sbatch it, squeue it, 
 - **Extract results** — energies, geometries, frequencies, NMR shieldings, thermochemistry — into a JSON + CSV report, and plot simulated IR and NMR spectra.
 - **Or draw a pipeline** — wire `Molecules → Optimize → Frequencies → Condition → Property → Report` in the Workflow tab and let it build, launch, branch, and resume itself.
 
+- **Or let a macro do it** — a short Python file adds molecules and calculations; you see a preview and press Apply. An AI agent can write it: *Macro > Copy guide for AI agents* tells it how (see [Macros](docs/usage.md#macros)).
+
 It is designed to run **on the cluster login node** and be displayed on your own machine through an X-forwarding SSH client (e.g. MobaXterm), so it calls `sbatch`/`squeue` directly and reads job output straight off the shared filesystem. It **also runs on a normal Windows/Linux/macOS PC** for the build / visualise / report parts (see [Running on a PC](#running-on-a-pc)).
 
 ---

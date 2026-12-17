@@ -151,6 +151,8 @@ Two calculations with the same molecule, recipe and category would write into th
 same folder. The second one is orange, and the line above the table offers to give
 it another category. If building or submitting would replace a finished result, a
 window names the folders and asks. Its first button leaves those calculations out.
+`submit_all.sh`, started by hand, skips folders that hold a finished result and says so;
+`./submit_all.sh --replace` submits them all the same.
 `--execute_project` and `--run` never replace a finished result. They say what they
 left out.
 
@@ -175,7 +177,7 @@ calculations are copied into the project's own recipe folder.
 Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes the last 100 things done to the
 rows of Molecules, Recipes and Calculations: adding, importing, pasting, removing,
 editing, moving, locking, new coordinates, a geometry saved in MoloM, constraints,
-parents, what Workflow generated, deleted recipe files. The three tabs share one
+parents, what Workflow generated, a macro, deleted recipe files. The three tabs share one
 history, because removing a molecule also removes its calculations; the program
 goes to the tab where the change was. The **Edit** menu names the next step, and the
 line at the bottom says what was undone.
@@ -193,6 +195,61 @@ line at the bottom says what was undone.
   Workflow tab has an undo of its own.
 - The history is emptied when another project is opened, when the project is saved
   in another folder, and when the program is closed.
+
+## Macros
+
+A macro is a short Python file that does what you would otherwise click: it adds
+molecules and calculations, or changes planned ones. You can write one yourself
+(**Macro > New macro...** starts from a commented example) or let an AI agent write it.
+This one adds two clusters, each with an optimization at a held angle and its
+frequencies:
+
+```python
+for angle in (130, 135):
+    mol = project.add_molecule("cluster_A%d.xyz" % angle, charge=-3)
+    opt = mol.add_calc("DEFAULT OPT (B3LYP)", category="config",
+                       constraints=[("A", 0, 1, 2, angle)])
+    opt.derive("DEFAULT FREQ (B3LYP)")
+```
+
+1. **Macro > Run macro...** and choose the file. Its text is shown before it runs.
+2. **Run** shows what would change, row by row, and what the macro printed. The project
+   has not changed yet.
+3. **Apply** takes it over, as one step: one Ctrl+Z takes all of it back. **Cancel**
+   leaves everything as it is.
+
+Building and submitting remain your own clicks; a macro has no command for them, and
+none to delete anything. The rules are those of the windows: finished, queued and running
+calculations are not changed, locked molecules stay, and what is there already is not
+added twice, so you can run a macro again after a correction. An error changes nothing,
+and the message names the line.
+
+**Run only macros you trust.** The preview protects the project, not your computer. A
+macro is a Python program: if its code writes or deletes files, that happens as soon as
+it runs, and neither Cancel nor Ctrl+Z brings them back. That is why its text is shown
+first.
+
+All commands are in the [guide for AI agents](https://github.com/ACH-Repo/ACH-Orca-Workbench/blob/main/orca_workbench/data/ai_guide.md),
+which people can read as well (`orca-workbench --ai-guide` prints it).
+
+Without a window, `orca-workbench --macro FILE.py PROJECT.orcast` prints the same preview
+and changes nothing. With `--apply` it writes the project file, puts a copy of the old
+one beside it, and refuses while the project is open in Orcastrator. Nothing is submitted.
+
+### Working with an AI agent
+
+1. Select the molecules the agent has to know atom by atom, for example to set
+   constraints.
+2. **Macro > Copy project summary**, and paste it into the chat. It lists the folder, the
+   molecules, calculations and recipes, and the numbered atoms of the selected molecules.
+   Your settings are not in it, except cores and memory per core.
+3. **Macro > Copy guide for AI agents**, and paste that too. An agent that works in a
+   terminal can call `orca-workbench --ai-guide` instead.
+4. Say what you want. The agent writes a macro; you run it as above and check the
+   preview.
+
+Both texts go to whatever service you paste them into. The summary contains folder names
+and the comments of your molecules.
 
 ## When a metal complex gets no coordinates
 
