@@ -5,6 +5,47 @@ commit messages and in `CLAUDE.md`.
 
 ## Unreleased (branch `dialog-rework`, after 1.7.0)
 
+### Run 3: adding and editing many calculations at once
+
+**New**
+
+- Calculations > "Add..." opens one window for everything: several molecules times
+  several recipes, a category, and a follow-up that starts from each optimisation
+  (OPT, then FREQ). What exists already is marked and left out. It replaces "Add" and
+  "Add for all molecules...". "Derive..." uses the same window.
+- The section on the right of the Calculations tab edits one or several calculations.
+  Fields that differ say "(different)", and only what you change is written. New in
+  it: constraints and scans, extra keywords, orbitals of the parent, a condition, and
+  the choice of the calculation that the geometry comes from.
+- Constraints and scans for several calculations at once, with one value for all or
+  one value each. A column of values can be pasted, and the constraints can be taken
+  from the text of an ORCA input.
+- Molecules: charge, multiplicity and comment of several selected molecules are
+  changed together.
+- Workflow: after a node is added, the view zooms out until all nodes are visible,
+  but not below 60 %. The key Home shows all nodes.
+
+**Results are safe**
+
+- Two calculations could share one run folder, and submitting the second replaced the
+  results of the first. Such a calculation is orange now, a line above the table
+  offers it another category, and nothing finished is replaced without a question.
+  `--execute_project` and `--run` leave it out and say so.
+
+**Repaired**
+
+- "Save as" into another folder takes the structures along. Before, the molecules
+  pointed at files that were not there.
+- "Import calcs..." keeps constraints, scans, extra keywords, and the link from a FREQ
+  to its OPT. Recipes beside the calculations are copied into the project.
+- A calculation that starts from a FREQ, an NMR job or a single point could never be
+  built, because such a job writes no geometry. It takes the one that job was
+  calculated at.
+- `.xyz` files written by the program keep eight decimals instead of five, like the
+  inputs.
+- After an import or a paste, all new rows are selected instead of the first one.
+- F5 on the Workflow tab stays on that tab.
+
 ### Run 2: copy, paste, undo, and fewer windows
 
 **New**

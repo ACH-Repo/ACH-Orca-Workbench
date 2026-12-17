@@ -1130,6 +1130,38 @@ off the core path and gracefully degradable.
   (i) `tests/test_rows.py` sends real key events; they need a shown window, which is
   fine on the tests' own desktop.
 
+- **Dialog rework, run 3 of 4: adding and editing many calculations** (same branch,
+  2026-12-17). Christian's test case: six clusters, each OPT + FREQ with four
+  constraints. 156 actions before run 1, 32 now (import 3, add 7, constraints 20,
+  submit 2), and all 12 inputs are equal to the submitted ones.
+  (a) **Adding**: `core/batch_add.py` (`plan` / `create`, no UI) behind
+  `ui/add_dialog.py`. Derive is the same window with `parents`.
+  (b) **Run folders**: `core/run_folders.py` is the one place that knows the folder of
+  a calculation and whether results lie in it. Everything that builds or submits asks
+  `check` first; in the app through `_without_replacing` (window
+  `ui/results_dialog.py`), headless it leaves them out. A new way to build needs this.
+  (c) **The section for one or several** calculations: rules in `core/calc_fields.py`,
+  `ui/mixed.py` for "(different)". Each field is written by `_write_field` to
+  `_changeable()` (not finished, not queued, not running) in one undo step. A new
+  property of a calculation belongs in this section, not only in the right-click menu.
+  (d) **Geometry of a parent**: only `core/parent_geometry.find` knows where it is.
+  ORCA writes no .xyz for FREQ, SP or NMR (checked with 6.0.1), so `find` passes on
+  what the parent started from: an .inp with coordinates, an .xyz, or the source of the
+  source. It returns an .inp or an .xyz; read it with `parent_geometry.read`. In a
+  SLURM chain an .inp is copied into the child, an .xyz is read when the job starts.
+  (e) **Constraints for several**: `geomspec.to_table` / `from_table`, `ABSENT` for "this
+  one has none"; `read_spec` / `without_spec` read them from an input.
+  (f) **Save as elsewhere**: `core/move_project.py`. `calcs/` is never copied, so the
+  copy shows finished calculations as interrupted.
+  (g) **Workflow**: `READABLE_ZOOM = 0.6`, `_fit_all` (Home).
+  (h) **Tests**: `tests/own_clipboard.py` gives every test a clipboard of its own, also
+  for Tk's fields. Anything that goes around it (`clip.exe`, a Tk root of its own)
+  reaches the user's real clipboard: all desktops of a Windows login share one.
+  (i) Not done: the headless SLURM chain does not write the check of a condition into
+  the job (`afterok` only), and a local headless run judges only conditions whose source
+  had finished before. Run 4: one core function instead of `_build_one`
+  (`ui/calculations_tab.py`) and `_write_inp` (`core/project_runner.py`).
+
 ## Open work / TODO
 - **MoloM side of the round trip** (found 2026-12-16, Christian decides; nothing
   was changed there): write charge and multiplicity into the .xyz (the JSON
@@ -1142,13 +1174,9 @@ off the core path and gracefully degradable.
   Replace by `style="Muted.TLabel"`.
 - ~~A sorted table cannot go back to its own order~~ **DONE 2026-12-16** (dialog
   rework, run 2): the third click on the heading.
-- **Save as into another folder leaves `XYZ_INI` behind** (checked 2026-12-16): the
-  molecules point at files that are not there. Only the project's own `recipes`
-  folder is copied along. Also applies to the first save of a tempsave project
-  into another folder than the one the app was started in.
-- **F5 on the Workflow tab jumps to Calculations** (checked 2026-12-16):
-  `App._on_f5` compares `str(workflow_tab)` with `notebook.select()`, which is the
-  lazy placeholder. `App.current_tab()` gives the right answer.
+- ~~Save as into another folder leaves `XYZ_INI` behind~~ **DONE 2026-12-17** (dialog
+  rework, run 3).
+- ~~F5 on the Workflow tab jumps to Calculations~~ **DONE 2026-12-17** (run 3).
 - ~~Rename the package, command and PyPI name to Orcastrator too?~~ **DECIDED
   2026-12-11: no.** `orca_workbench` / `orca-workbench` stay everywhere, and no
   `orcastrator` console entry point is added. Why it was even a question:

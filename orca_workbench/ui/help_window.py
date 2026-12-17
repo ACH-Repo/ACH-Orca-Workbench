@@ -103,6 +103,9 @@ TABLES_AND_KEYS = [
         "with Ctrl+S, and the new geometry appears here by itself. Without an editor, e.g. on "
         "the gateway, it is only shown.",
         "Right-click has the rest: only look at the geometry, or change the 2D structure.",
+        "With several rows selected, charge, multiplicity and comment are changed for all of "
+        "them at once. \"(different)\" means that they differ; a field you leave alone stays as "
+        "it is. Locked molecules are left out.",
         "Ctrl+Enter makes coordinates from the SMILES of the selected rows.",
         "Ctrl+C copies the selected molecules. Ctrl+V adds them again as new rows with files of "
         "their own, here or in another Orcastrator window: geometry, charge, multiplicity, "
@@ -137,11 +140,42 @@ TABLES_AND_KEYS = [
         ("error", "ORCA reported an error."),
         ("interrupted", "Stopped before it was finished."),
         ("skipped", "Will not run: a condition was not met, or the calculation before it failed."),
+        ("check", "Same folder as another calculation: it would replace the files of that one. "
+                  "The line above the table can give it a category of its own."),
+    ]),
+    ("Calculations: adding", [
+        "Add... opens one window for everything: choose molecules on the left, recipes on the "
+        "right, and every molecule gets every recipe. What is selected on the Molecules or the "
+        "Calculations tab is chosen already; with nothing selected it is all molecules.",
+        "\"After each OPT\" adds a follow-up, e.g. a FREQ, that starts from the geometry of "
+        "that optimisation.",
+        "The list below shows what will be added. What exists already has no tick. Click a row, "
+        "or press Space, to change the tick; one that exists gets a category of its own then.",
+        "By keyboard: type a part of the recipe's name, then press Enter. The last choice of "
+        "recipe, category and follow-up is remembered.",
+        "Derive... is the same window, with the selected calculations as the start. A FREQ or a "
+        "single point passes on the geometry it was calculated at.",
+    ]),
+    ("Calculations: editing one or several", [
+        "The section on the right changes every selected calculation: recipe, category, "
+        "geometry, orbitals, constraints, extra keywords, and the condition to run at all.",
+        "\"(different)\" means that they differ. Only what you change is written, to all of them, "
+        "and one Ctrl+Z takes it back.",
+        "Finished, queued and running ones are left out, and the line at the top of the section "
+        "says how many. One that stopped with an error can be changed; build it again after that.",
+        "Constraints / scan... works for several optimisations too. Tick \"one each\" to give "
+        "each of them its own value, typed in or pasted as a column from a table. The grey "
+        "numbers are the present ones.",
+        "\"Paste from an input\" in that window takes the constraints out of the text of an ORCA "
+        "input on the clipboard.",
     ]),
     ("Calculations: mouse and keys", [
         "Double-click shows the progress of the SCF and of the geometry.",
         "Right-click has plots, geometries, constraints, reports on failures and restarts.",
-        "Ctrl+C and then Ctrl+V adds follow-ups (e.g. a FREQ) to the selected calculations.",
+        "Ctrl+C and then Ctrl+V adds a follow-up to each selected calculation. The new rows are "
+        "selected, so that their recipe can be chosen on the right.",
+        "Building or submitting never replaces a finished result without a question. If in "
+        "doubt, press \"Leave it out\".",
         "Ctrl+Enter submits them, or runs them on this computer where there is no SLURM.",
         "F5 asks SLURM for the state of the jobs.",
     ]),
@@ -190,7 +224,10 @@ NODE_GRAPHS = [
         "Drag empty space: box-select. Ctrl+A: select all. Alt+A: clear the selection.",
         "Ctrl+C / Ctrl+V: copy / paste the selected nodes (with their internal wires).",
         "Drag a node: move it.",
-        'Scroll: zoom. Middle/right-drag: pan. "0": reset view.',
+        'Scroll: zoom. Middle/right-drag: pan. "0": reset view. Home: show all nodes (also '
+        "with a right-click on empty space).",
+        "After a node is added, the view zooms out by itself until all of them fit, but not "
+        "below 60 %, where the titles can just be read. Then it moves to the new node.",
     ]),
     ("Tidying (Blueprint-style)", [
         '"Q": straighten the selection (wires run straight) AND space it evenly from left '

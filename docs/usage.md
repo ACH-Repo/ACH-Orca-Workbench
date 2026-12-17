@@ -9,7 +9,7 @@ calculation — draw a molecule, pick a level of theory, run it, read the result
 |-----|--------------|
 | **Molecules** | Build 3D structures from SMILES (auto charge/multiplicity, optional "coord-gen SMILES" metal-swap trick), paste a whole list from ChemDraw, see a 2D depiction, double-click to edit the geometry in MoloM or Avogadro (molden on the gateway: view only). |
 | **Recipes** | A searchable, sortable, favouritable library of ORCA input templates. A recipe = calc type (OPT/FREQ/NMR/…) + method label + optional variant + the template text. |
-| **Calculations** | The job lifecycle in one place: plan calcs, **derive** follow-ups from finished ones (inherits the optimised geometry), build `.inp`/`.slurm`, submit via `sbatch` (or **Run locally** on a PC), refresh status via `squeue` (F5), double-click for a live plot. Right-click a finished FREQ/NMR for a simulated spectrum. |
+| **Calculations** | The job lifecycle in one place: **add** calculations for many molecules and recipes at once, with follow-ups that start from the optimised geometry, edit one or several together, build `.inp`/`.slurm`, submit via `sbatch` (or **Run locally** on a PC), refresh status via `squeue` (F5), double-click for a live plot. Right-click a finished FREQ/NMR for a simulated spectrum. |
 | **Report** | Pick finished calculations and extractors (energy, geometry, trajectory, frequencies + IR, NMR shieldings, thermochemistry, dipole, HOMO–LUMO) and write a `<name>.json` + flat `<name>.csv` summary. |
 | **Benchmark** | A bulk generator: fan a set of molecules out across many theory levels in a couple of clicks. |
 | **Workflow** | A visual node-graph pipeline editor: wire `Molecules → Optimize → Frequencies → Condition → Property → Report`, then **Run pipeline** to build, launch, and advance each step automatically — including conditional branches. |
@@ -99,7 +99,76 @@ this project, go along with **Save as** into another folder and into an archive,
 and stay when Orcastrator is updated. In a project that has not been saved yet the
 folder is beside `tempsave.orcast`, i.e. where the program was started.
 
-**Calculations.** Ctrl+C and Ctrl+V add follow-up calculations, as before.
+**Calculations.** Ctrl+C and Ctrl+V add a follow-up to each copied calculation. The
+new rows are selected, so that their recipe can be chosen on the right.
+
+## Adding calculations
+
+**Add...** on the Calculations tab opens one window for everything.
+
+1. Choose the molecules on the left. What is selected on the Molecules or the
+   Calculations tab is chosen already; with nothing selected it is all of them.
+2. Choose one or more recipes on the right, or type a part of the name: the first
+   hit is chosen. Every molecule gets every recipe.
+3. Optional: a category, and under **After each OPT** a recipe that then starts from
+   the geometry of that optimisation, for example a FREQ.
+4. The list shows what will be added. Press Enter, or **Add**.
+
+What exists already (same molecule, recipe and category) has no tick and is left
+out. If you tick it, the new one gets a category of its own, because two
+calculations cannot share a run folder. With **then set constraints or a scan** the
+constraints window opens for the new optimisations right after that. The last choice
+of recipe, category and follow-up is remembered.
+
+**Derive...** is the same window with the selected calculations as the start. An
+optimisation passes on its final geometry. A FREQ, NMR job or single point writes
+no geometry, so it passes on the one it was calculated at.
+
+## Editing calculations, one or several
+
+The section on the right of the Calculations tab has everything that belongs to a
+calculation: molecule, recipe, category, where the geometry and the orbitals come
+from, constraints and scans, extra keywords, and a condition ("Run only if").
+
+With several rows selected it changes all of them. A field says **(different)** if
+they differ. Only what you change is written, and one Ctrl+Z takes it back.
+Finished, queued and running calculations are never changed; a line at the top says
+how many were left out. One that stopped with an error can be changed. The change
+counts when it is built again.
+
+**Constraints / scan...** also works for several optimisations. The atoms are the
+same for all of them. The value is the same too, unless you tick **one each**: then
+a table has one field per calculation, with the present value in grey beside it. A
+column copied from a spreadsheet can be pasted into it. The window warns if the
+atom numbers belong to other elements in some of the molecules.
+
+On the **Molecules** tab, charge, multiplicity and comment can be changed for
+several rows in the same way. Locked molecules are left out.
+
+## Results are not replaced without a question
+
+Two calculations with the same molecule, recipe and category would write into the
+same folder. The second one is orange, and the line above the table offers to give
+it another category. If building or submitting would replace a finished result, a
+window names the folders and asks. Its first button leaves those calculations out.
+`--execute_project` and `--run` never replace a finished result. They say what they
+left out.
+
+## Saving a project in another folder
+
+**Save as** takes the structures, the project's own recipes and other files that the
+project refers to along. The folder `calcs` with the inputs and results stays where
+it is, because it can be very large. The line at the bottom says what was copied and
+what was not. The calculations are therefore shown as interrupted in the copy. Copy
+the folder `calcs` yourself if you need the results there. Nothing is changed or
+deleted in the old folder.
+
+## Importing calculations
+
+**Import calcs...** reads a folder with ORCA inputs. Constraints, scans and extra
+keywords are taken from the input. A FREQ whose input reads the geometry file of an
+OPT is linked to that OPT again. Recipes in a folder `recipes` beside the
+calculations are copied into the project's own recipe folder.
 
 ## Undo and redo
 
@@ -235,6 +304,12 @@ recipe once as a graph and let the app run it:
   dependency chain, so it runs with no GUI; you can close Orcastrator and your
   SSH session.
 - **Generate only** creates the planned calculations without launching them.
+
+After a node is added, the view zooms out until all nodes are visible, but not below
+60 %: at that size the titles can just be read. The key **Home** shows all nodes.
+
+A calculation made by the Workflow tab can be edited on the Calculations tab.
+**Generate** sets it back to what the node says, as long as it is not finished.
 
 The full node reference, editing shortcuts, conditional branching, resume
 behaviour, and merged reports are documented in the

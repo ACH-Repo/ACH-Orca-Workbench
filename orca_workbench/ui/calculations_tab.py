@@ -1,16 +1,18 @@
 """Calculations tab — the unified job lifecycle: plan, derive, build, submit, monitor.
 
 A calculation moves through: planned -> built -> submitted -> running -> done,
-and a finished calc can spawn *derived* calcs (e.g. FREQ / NMR / SP from a
-converged OPT). Derived calcs:
-  - live in a sibling folder under the same category as their parent
+and others can start from its geometry (e.g. a FREQ from an OPT). Such a follow-up:
+  - lives in a sibling folder under the same category as its parent
     (calcs/<mol>/<category>/OPT/...  ->  .../FREQ/...),
-  - inherit the parent's optimised geometry (geometry_source = "parent:<id>"),
-  - can't be built until the parent has produced that geometry (natural gate).
+  - takes the parent's geometry (geometry_source = "parent:<id>", found by
+    core/parent_geometry.py),
+  - can't be built until the parent has finished (natural gate).
 
-This mirrors the user's real workflow (gen -> OPT -> confirm -> FREQ -> check
-imaginary freqs -> SP/NMR), so the common path is one "Derive" click. Build and
-submit guard against clobbering a job that's already running.
+New calculations come from one window, "Add..." (ui/add_dialog.py, planned by
+core/batch_add.py); "Derive..." is the same window with the selected calculations
+as the start. The section on the right edits one or several of them
+(core/calc_fields.py). Build and submit never write over a running job, and over
+finished results only after a question (core/run_folders.py).
 
 Merged from the former separate Calculations + Run tabs so a calc's whole state
 lives in one place.
