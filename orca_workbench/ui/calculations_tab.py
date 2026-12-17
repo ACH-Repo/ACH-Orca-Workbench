@@ -1545,8 +1545,10 @@ class CalculationsTab(ttk.Frame):
             self.tree.selection_set([c.id for c in made])
             self.tree.see(made[-1].id)
             self.tree.see(made[0].id)
-            self.app.set_status("Pasted {}, each starting from the geometry of the copied one. "
-                                "Choose the recipe on the right.".format(self._name_of(made)))
+            self.app.set_status("Pasted {}. {} from the geometry of the copied one. Choose the "
+                                "recipe on the right.".format(
+                                    self._name_of(made),
+                                    "It starts" if len(made) == 1 else "Each starts"))
         return "break"
 
     # ------------------------------------------------------------- build
