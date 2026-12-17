@@ -48,3 +48,9 @@ def test_load_from_dirs_skips_missing_dir(tmp_path):
     _write_recipe(a, "alpha")
     recipes = inputs_mod.load_recipes_from_dirs([str(tmp_path / "nope"), a])
     assert [r.name for r in recipes] == ["alpha"]
+
+
+def test_no_part_of_a_run_folder_leads_out_of_it():
+    from orca_workbench.core.inputs import safe_path_component as safe
+    assert [safe(n) for n in ("..", ".", "a..b", "", "M062X_pcSseg-2")] == \
+        ["x", "x", "a..b", "x", "M062X_pcSseg-2"]

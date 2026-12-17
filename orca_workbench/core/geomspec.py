@@ -359,7 +359,7 @@ def _safe_arith(expr):
         # Python <3.8 compatibility (gateway is 3.9 which has Constant, but be safe)
         if isinstance(n, getattr(ast, "Num", ())):
             return float(n.n)
-        raise ValueError("unsupported term in expression")
+        raise TypeError("use numbers, + - * /, current, B(i,j), A(i,j,k) or D(i,j,k,l)")
 
     return float(ev(node))
 

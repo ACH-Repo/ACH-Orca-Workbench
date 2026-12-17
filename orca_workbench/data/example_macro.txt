@@ -1,0 +1,22 @@
+# A macro for Orcastrator: a Python file that adds molecules and calculations.
+#
+# Macro > Run macro... shows this text, then what it would change. Nothing in the
+# project changes before you press Apply, and Ctrl+Z takes it back afterwards.
+# All commands: Macro > Copy guide for AI agents (it is written for people as well).
+#
+# As it stands this macro only prints what is there. To use the example below, put your
+# own names in and remove the "# " in front of its lines.
+
+print("Molecules:", ", ".join(m.name for m in project.molecules) or "none")
+print("Recipes:", ", ".join(r.name for r in project.recipes))
+for calc in project.calculations:
+    print(calc.molecule.name, "|", calc.recipe, "|", calc.category, "|", calc.state)
+
+# # Two structures, each optimized with a fixed O-H distance (atoms 0 and 1, counted from
+# # 0 as in ORCA), then the frequencies at the geometry that comes out of it. File names
+# # are looked up in the folder of this macro.
+# for name, charge in (("acid.xyz", 0), ("base.xyz", -1)):
+#     mol = project.add_molecule(name, charge=charge)
+#     opt = mol.add_calc("OPT fast (r2SCAN-3c)", category="fixed",
+#                        constraints=[("B", 0, 1, 1.02)])
+#     opt.derive("FREQ (B3LYP)")

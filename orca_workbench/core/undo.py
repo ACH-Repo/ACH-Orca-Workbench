@@ -33,6 +33,8 @@ import time
 import uuid
 from typing import Callable, Dict, List, Optional, Tuple
 
+from orca_workbench.core.structures import outdate_inputs
+
 LIMIT = 100
 # Typing into one field counts as one step as long as the keys follow each
 # other within this many seconds.
@@ -448,6 +450,9 @@ class _Change(object):
                 put_state(rec, wanted)
                 if built_since:
                     rec.exported = False    # the input on disk is for the other version
+                if name == "molecules" and expected is not None and any(
+                        expected.get(f) != wanted.get(f) for f in ("charge", "multiplicity")):
+                    outdate_inputs(self.project, rec)
             if name in self.step.order:
                 setattr(self.project, name, final[name])
         if self.step.recipe_dirs is not None:

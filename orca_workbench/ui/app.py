@@ -21,6 +21,7 @@ from orca_workbench.core import theme as theme_mod
 from orca_workbench.core import undo as undo_mod
 from orca_workbench.core import inputs as inputs_mod
 from orca_workbench.core import move_project
+from orca_workbench.core import open_projects
 from orca_workbench.core.inputs import Recipe
 from orca_workbench.core.project import (
     LEGACY_PROJECT_EXT, PROJECT_EXT, TEMPSAVE_NAME, Molecule, Project, find_tempsave,
@@ -30,6 +31,7 @@ from orca_workbench.ui import error_window
 from orca_workbench.ui import extprog
 from orca_workbench.ui import starting as starting_mod
 from orca_workbench.ui import help_window
+from orca_workbench.ui.macro_menu import MacroMenu
 from orca_workbench.ui import tooltip as tooltip_mod
 from orca_workbench.ui.modal import make_modal
 from orca_workbench.ui import shortcuts as shortcuts_mod
@@ -103,6 +105,10 @@ class App(object):
 
         # Ctrl+Z for the rows of Molecules, Recipes and Calculations. Before the
         # first project, because every change of project empties it.
+        # Says to others that this project is open here, see core/open_projects.py.
+        self._open_marker = open_projects.Marker()
+        root.bind("<Destroy>", lambda e: self._open_marker.set(None) if e.widget is root else None,
+                  add="+")
         self.history = undo_mod.History(Project())
         self.history.busy = self._undo_busy
         self.molecules_tab = None
@@ -284,6 +290,9 @@ class App(object):
         setmenu.add_separator()
         setmenu.add_command(label="Keyboard shortcuts...", command=self.on_edit_keybindings)
         menubar.add_cascade(label="Settings", menu=setmenu)
+
+        self.macro_menu = MacroMenu(self, menubar)
+        menubar.add_cascade(label="Macro", menu=self.macro_menu)
 
         helpmenu = tk.Menu(menubar, tearoff=0)
         helpmenu.add_command(label="Tables and keys...",
@@ -787,6 +796,7 @@ class App(object):
         # Full absolute path (not just the basename) so it's always clear WHICH file /
         # which directory this session is bound to — catches "launched in the wrong dir".
         name = os.path.abspath(self.project.path) if self.project.path else "(unsaved project)"
+        self._open_marker.set(self.project.path)
         star = "*" if self._dirty else ""
         mode = "  [simple mode]" if features.is_simple() else ""
         self.root.title("{} {} - {}{}{}".format(APP_NAME, __version__, name, star, mode))

@@ -431,3 +431,30 @@ def test_the_table_of_values_is_scrolled_into_view(gui, tab):
     gui.update()
     assert visible(entries[2])
     w.destroy()
+
+
+def test_another_charge_means_building_again(gui, tab):
+    """Or the input with the old charge would be submitted."""
+    t = gui.molecules
+    built = add_calc(gui, "b", "000", exported=True, inp_path="calcs/000/000.inp")
+    sent = add_calc(gui, "s", "000", exported=True, job_id="7")
+    other = add_calc(gui, "o", "001", exported=True)
+    t.refresh()
+    t.tree.selection_set("000")
+    gui.update()
+    t.charge_var.set("0")                           # no change
+    assert built.exported
+    t.charge_var.set("-2")
+    assert not built.exported and sent.exported and other.exported
+    built.exported = True                           # built with -2 now
+    gui.app.on_undo()
+    assert gui.project.molecules[0].charge == 0, gui.app.status_var.get()
+    assert not built.exported
+    built.exported = True
+    t.tree.selection_set(("000", "001"))
+    gui.update()
+    t._batch_vars["comment"].set("x")
+    assert built.exported and other.exported
+    t._batch_vars["charge"].set("2")
+    assert not built.exported and not other.exported and sent.exported
+    assert "2 calculations have to be built again" in gui.app.status_var.get()

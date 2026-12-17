@@ -69,6 +69,11 @@ def _print_usage():
     print("                      SMILES). Add --local or --slurm to force the mode,")
     print("                      --confirm to list the plan and prompt before running, or")
     print("                      --no-expand to run only already-generated calcs.")
+    print("  --macro FILE.py PROJECT.orcast")
+    print("                      Show what a macro would change in the project, without")
+    print("                      changing it. With --apply the project file is written as")
+    print("                      well, after a copy has been put beside it; that needs the")
+    print("                      project to be closed in Orcastrator. Nothing is submitted.")
     print("  --archive_export PROJECT.orcast")
     print("                      Headless, no GUI: bundle the project (project.orcast +")
     print("                      calcs/ + XYZ_INI/ + TRANSFORM/) into one archive, first")
@@ -167,6 +172,15 @@ def _cli():
         print(msg)
         sys.exit(1 if msg.startswith("error") else 0)
 
+    if "--macro" in sys.argv:
+        paths = [a for a in sys.argv[1:] if not a.startswith("-")]
+        if len(paths) != 2:
+            print("error: --macro needs the macro and the project file: "
+                  "orca-workbench --macro FILE.py PROJECT.orcast [--apply]")
+            sys.exit(2)
+        from orca_workbench.core import macro_cli
+        sys.exit(macro_cli.run(paths[0], paths[1], apply="--apply" in sys.argv))
+
     # Headless project archive/export — no display needed.
     if "--archive_export" in sys.argv:
         idx = sys.argv.index("--archive_export")
@@ -231,7 +245,7 @@ def _cli():
 
 # Flags that do their work in the terminal and exit; `_gui` never detaches them.
 _HEADLESS_FLAGS = ("--help", "-h", "--version", "-V", "--check-backends", "--run",
-                   "--execute_project", "--archive_export")
+                   "--execute_project", "--archive_export", "--macro")
 
 
 def _gui():

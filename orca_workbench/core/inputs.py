@@ -179,7 +179,8 @@ def safe_path_component(name):
     parser splits on whitespace) and in the unquoted `cd`/`cp` lines. So collapse
     anything outside [A-Za-z0-9._+-] to an underscore. Idempotent on names that
     are already safe (e.g. "M062X_pcSseg-2" is unchanged)."""
-    return re.sub(r"[^A-Za-z0-9_.+-]+", "_", name).strip("_") or "x"
+    name = re.sub(r"[^A-Za-z0-9_.+-]+", "_", name).strip("_")
+    return name if name.strip(".") else "x"         # ".." would be another folder
 
 
 def _unique_recipe_path(dirpath, name):

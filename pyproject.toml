@@ -64,4 +64,4 @@ orca-workbench-gui = "orca_workbench.__main__:_gui"
 packages = ["orca_workbench", "orca_workbench.core", "orca_workbench.ui"]
 
 [tool.setuptools.package-data]
-orca_workbench = ["data/*.sh", "data/recipes/*.json"]
+orca_workbench = ["data/*.sh", "data/*.txt", "data/*.md", "data/recipes/*.json"]

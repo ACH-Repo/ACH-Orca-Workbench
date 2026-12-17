@@ -551,17 +551,21 @@ def _atomic_number_to_symbol(z):
     return "X"
 
 
-def write_xyz(path, atoms, metadata=None):
-    # type: (str, List[Atom], Optional[dict]) -> bytes
-    """Write atoms to an .xyz file. Metadata (if given) goes in the comment line as
-    JSON. Returns what was written."""
-    comment = json.dumps(metadata) if metadata else ""
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    lines = [str(len(atoms)), comment]
+def xyz_bytes(atoms, metadata=None):
+    # type: (List[Atom], Optional[dict]) -> bytes
+    """The content of an .xyz file. Metadata (if given) goes in the comment line as JSON."""
+    lines = [str(len(atoms)), json.dumps(metadata) if metadata else ""]
     for symbol, x, y, z in atoms:
         clean = "".join(ch for ch in symbol if ch.isalpha())
         lines.append("{:<2} {:14.8f} {:14.8f} {:14.8f}".format(clean, x, y, z))
-    data = "".join(ln + os.linesep for ln in lines).encode("utf-8")
+    return "".join(ln + os.linesep for ln in lines).encode("utf-8")
+
+
+def write_xyz(path, atoms, metadata=None):
+    # type: (str, List[Atom], Optional[dict]) -> bytes
+    """Write atoms to an .xyz file, see xyz_bytes. Returns what was written."""
+    data = xyz_bytes(atoms, metadata)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "wb") as f:
         f.write(data)
     return data

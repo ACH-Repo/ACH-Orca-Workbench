@@ -41,6 +41,7 @@ def resolve_orca_exe(exe):
 
 
 # Per-job lifecycle states this runner reports.
+LOCAL_JOB = "local"      # stands for the job id of a run on this computer
 QUEUED = "queued"
 RUNNING = "running"
 DONE = "done"          # process exited 0 (check the .out for true convergence)

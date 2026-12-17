@@ -7,10 +7,40 @@ commit messages and in `CLAUDE.md`.
 
 ### Run 4: macros, and a guide for AI agents
 
+**Macros (new menu Macro, between Settings and Help)**
+
+- A macro is a Python file that adds molecules and calculations, or changes planned
+  ones. **Run macro...** shows its text first, then what it would change, row by row,
+  with what it printed. Nothing in the project changes before Apply, and one Ctrl+Z
+  takes all of it back. The last five macros are in the menu.
+- A macro works on a copy of the project, in a process of its own, so it can be
+  stopped and cannot crash the window. That protects the project, not the computer:
+  code in a macro that writes or deletes files does so as soon as it runs.
+- There is no command to submit, build, cancel or delete. The rules of the windows
+  hold: finished and running calculations are not changed, locked molecules stay, what
+  exists is not added twice (so a macro can be run again), an unknown charge stays
+  unknown.
+- An error changes nothing. The message names the line, marks it in the text and says
+  what to do; after a correction, Run again.
+- **New macro...** starts from a commented example.
+- `orca-workbench --macro FILE.py PROJECT.orcast` prints the same preview without a
+  window and changes nothing. With `--apply` it writes the project file, after a copy
+  of it has been put beside it, and refuses while the project is open in Orcastrator.
+
 **Results are safe**
 
 - `submit_all.sh`, started by hand, skips a folder that holds a finished result and
   says so. `./submit_all.sh --replace` submits everything all the same.
+- Another charge or multiplicity after Build: the calculations of this molecule that
+  are built but not submitted have to be built again. Before, Submit would have sent
+  the input with the old charge.
+
+**Smaller things**
+
+- Importing `A.xyz` when there is a molecule `a` gives it the name `A_2`: on Windows
+  both would have been the same file.
+- A category such as `..` no longer leads out of the folder of the molecule.
+- The constraints window says what can be used as a value when it cannot read one.
 
 ### Run 3: adding and editing many calculations at once
 

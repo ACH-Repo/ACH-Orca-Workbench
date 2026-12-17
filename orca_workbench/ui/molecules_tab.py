@@ -22,6 +22,7 @@ from orca_workbench.core import resolve as resolve_mod
 from orca_workbench.core import roundtrip as roundtrip_mod
 from orca_workbench.core import rowcopy
 from orca_workbench.core import species as species_mod
+from orca_workbench.core import structures
 from orca_workbench.core.project import Molecule
 from orca_workbench.ui import charge_dialog
 from orca_workbench.ui import extprog as extprog_mod
@@ -45,44 +46,13 @@ def _many(rows):
     return "{} molecules".format(len(rows))
 
 
-def imported_stem(base, idx, multi):
-    # type: (str, int, bool) -> str
-    """Filename stem for an imported structure. A multi-record source encodes the
-    conformer index (genuine identity); a single-structure source keeps the clean
-    basename. (Any residual collision is then handled by the _2/_3 deduper.)"""
-    return "{}_conf{}".format(base, idx) if multi else base
-
-
-class _Found(object):
-    """A structure read from a file or the clipboard, not yet a molecule."""
-
-    def __init__(self, atoms, meta, comment, stem, origin, label, source=None):
-        self.atoms = atoms
-        self.comment = comment              # the comment line of the .xyz as it stands there
-        # The JSON string of the comment line, or what plain text there says.
-        said = species_mod.read_comment(comment)
-        plain = comment.strip() and not comment.strip().startswith("{")
-        self.charge_from_text = bool(plain and "charge" in said)
-        if plain and said.get("smiles") and not species_mod.smiles_describes(
-                said["smiles"], atoms):
-            del said["smiles"]              # MoloM leaves formal charges out of it
-        self.info = dict(said)
-        self.info.update(meta or {})
-        if plain:
-            self.info.setdefault("file_comment", comment.strip())
-        self.stem = stem                    # wanted file name; None = the next number
-        self.origin = origin                # goes into the molecule's comment
-        self.label = label                  # what to call it in a question
-        self.source = source
-
-
-def imported_comment(base_name, idx, multi):
-    # type: (str, int, bool) -> str
-    """Provenance note stamped into an imported molecule's Comment (and .xyz
-    metadata) so it's traceable back to its source file even when the filename is
-    a deduped basename."""
-    suffix = " (conformer {})".format(idx) if multi else ""
-    return "imported from {}{}".format(base_name, suffix)
+def _build_again(n):
+    # type: (int) -> str
+    """For the status line: `n` inputs were built with the charge from before."""
+    if not n:
+        return ""
+    return " {} to be built again.".format(
+        "1 calculation has" if n == 1 else "{} calculations have".format(n))
 
 
 class MoleculesTab(ttk.Frame):
@@ -565,10 +535,11 @@ class MoleculesTab(ttk.Frame):
                 return                  # "-" on the way to "-3"
             if field == "mult" and number < 1:
                 return
-        odd = []
+        odd, outdated = [], 0
         with self._step("change of {} of {}".format(self._FIELD_NAMES[field], _many(mols)),
                         key=("molecules", tuple(id(m) for m in mols), field)):
             for m in mols:
+                before = (m.charge, m.multiplicity)
                 if field == "comment":
                     m.comment = text
                     continue
@@ -582,6 +553,8 @@ class MoleculesTab(ttk.Frame):
                     if atoms and any(u is m for u in self._batch_unknown):
                         m.multiplicity = species_mod.lowest_multiplicity(atoms, number)
                 geometry_edit.settle(m, atoms)
+                if (m.charge, m.multiplicity) != before:
+                    outdated += structures.outdate_inputs(self.app.project, m)
                 if atoms and not species_mod.multiplicity_fits(atoms, m.charge, m.multiplicity):
                     odd.append(m)
         self._batch_differing.discard(field)
@@ -601,7 +574,8 @@ class MoleculesTab(ttk.Frame):
                                "of {}{}.".format(
                                    ", ".join(m.filename for m in odd[:3]),
                                    " and {} more".format(len(odd) - 3) if len(odd) > 3 else ""))
-        self.app.set_status("Changed {} of {}.".format(self._FIELD_NAMES[field], _many(mols)))
+        self.app.set_status("Changed {} of {}.{}".format(
+            self._FIELD_NAMES[field], _many(mols), _build_again(outdated)))
 
     def _set_form_state(self, state):
         # type: (str) -> None
@@ -814,6 +788,7 @@ class MoleculesTab(ttk.Frame):
 
     def _take_field(self, field, target):
         # Apply form -> target
+        before = (target.charge, target.multiplicity)
         target.name = self.name_var.get()
         new_fname = self.filename_var.get().strip()
         target.smiles = self.smiles_var.get().strip() or None
@@ -836,6 +811,10 @@ class MoleculesTab(ttk.Frame):
         except ValueError:
             pass
         target.comment = self.comment_var.get()
+        if (target.charge, target.multiplicity) != before and self._focus_filename is not None:
+            outdated = structures.outdate_inputs(self.app.project, target)
+            if outdated:
+                self.app.set_status(_build_again(outdated).strip())
 
         # Track manual touches (only meaningful for drafts; mark on real edits too,
         # so we don't auto-clobber if the user types SMILES into a selected molecule).
@@ -1062,6 +1041,8 @@ class MoleculesTab(ttk.Frame):
         """`given`: (molecule, its atoms, charge, multiplicity)."""
         with self._step("charge of {}".format(_many([g[0] for g in given]))):
             for mol, atoms, charge, mult in given:
+                if (mol.charge, mol.multiplicity) != (charge, mult):
+                    structures.outdate_inputs(self.app.project, mol)
                 mol.charge, mol.multiplicity, mol.charge_unknown = charge, mult, False
                 geometry_edit.settle(mol, atoms)
         for mol, _atoms, _charge, _mult in given:
@@ -1361,7 +1342,7 @@ class MoleculesTab(ttk.Frame):
             # Name defaults to the filename so the row isn't blank; the focused Name
             # field is select-all'd, so the first keystroke replaces it.
             mol = Molecule(name=fname, filename=fname)
-        mol.filename = self._unique_filename(fname)
+        mol.filename = structures.unique_filename(self.app.project, fname)
         with self._step("new molecule '{}'".format(mol.filename)):
             self.app.project.molecules.append(mol)
         self.app.mark_dirty()
@@ -1627,7 +1608,7 @@ class MoleculesTab(ttk.Frame):
         self.notices.hide("import")
         errors = []
         listed = []               # (SMILES, name) from SMILES-list files
-        found = []                # type: List[_Found]
+        found = []                # type: List[structures.Found]
         remembered_spec = None    # raw index spec ("all", "0,2", "-1", ...) reused for the batch
         for path in paths:
             base_name = os.path.basename(path)
@@ -1661,25 +1642,11 @@ class MoleculesTab(ttk.Frame):
                     errors.append("{}: no valid structure index in '{}' (file has {})".format(
                         base_name, spec, n))
                     continue
-            base = re.sub(r"[^A-Za-z0-9_.-]+", "_",
-                          os.path.splitext(base_name)[0]) or "mol"
-            multi = n > 1
-            comments = []
-            if path.lower().endswith(".xyz"):
-                try:
-                    comments = coords_mod.read_xyz_comments(path)
-                except OSError:
-                    pass
-            for idx in indices:
-                atoms, meta = structs[idx]
-                if not atoms:
+            for idx, f in zip(indices, structures.found_in(path, structs, indices)):
+                if f.atoms:
+                    found.append(f)
+                else:
                     errors.append("{} [#{}]: structure has no atoms".format(base_name, idx))
-                    continue
-                found.append(_Found(
-                    atoms, meta, comments[idx] if idx < len(comments) else "",
-                    stem=imported_stem(base, idx, multi),
-                    origin=imported_comment(base_name, idx, multi), source=path,
-                    label=base_name + (" #{}".format(idx) if multi else "")))
         species = self._charges_of(found)
         with self._step("import") as step:
             names = self._add_smiles_entries(listed)
@@ -1710,7 +1677,7 @@ class MoleculesTab(ttk.Frame):
                 save_dir=self.app.project.root(), save_name="not_imported.txt"))])
 
     def _charges_of(self, found):
-        # type: (List[_Found]) -> list
+        # type: (List[structures.Found]) -> list
         """(charge or None, multiplicity, source) of each structure. One that says
         nothing about its charge is asked about; several are not, so that a batch
         is not held up: they come in as they are, in yellow, with a line above
@@ -1730,51 +1697,25 @@ class MoleculesTab(ttk.Frame):
         return species
 
     def _add_structures(self, found, species, errors):
-        # type: (List[_Found], list, list) -> tuple
+        # type: (List[structures.Found], list, list) -> tuple
         """Add structures read from files or the clipboard as molecules, with the
         charges from _charges_of. Returns (file names, what to say about the
         charges)."""
         root = self.app.project.root()
         names, unknown, read = [], 0, 0
         for f, (charge, mult, _src) in zip(found, species):
-            fname = self._unique_filename(f.stem or self._next_numeric_filename())
-            target = os.path.join(root, "XYZ_INI", fname + ".xyz")
-            info = f.info
-            # If the stored name is just the SMILES (common for structures the app
-            # generated from SMILES), don't echo it in the Name column; the SMILES
-            # still shows in its own column.
-            name = info.get("name")
-            if name and name == info.get("smiles"):
-                name = None
-            mol = Molecule(
-                name=str(name or fname),
-                filename=fname,
-                smiles=info.get("smiles"),
-                gen_smiles=info.get("gen_smiles"),
-                charge=charge if charge is not None else 0,
-                multiplicity=mult,
-                charge_unknown=charge is None,
-                # Where it came from, unless the file has a comment of its own.
-                comment=str(info.get("comment") or f.origin),
-                generated=True,
-                gen_status="ok",
-                method="imported",
-                coords_locked=True,   # the imported .xyz is the original: SMILES
-                                      # generation must not overwrite it
-                xyz_path=os.path.relpath(target, root).replace("\\", "/"),
-            )
-            # A file that is already where it would be copied to (a project started
-            # in the folder whose XYZ_INI it is) stays as it is.
-            in_place = bool(f.source) and (os.path.normcase(os.path.abspath(target))
-                                           == os.path.normcase(os.path.abspath(f.source)))
-            if not in_place:
-                meta = dict(info)
-                meta.pop("charge", None)
-                meta.pop("multiplicity", None)
-                meta.update(mol.xyz_metadata())
+            fname = structures.unique_filename(
+                self.app.project, f.stem or self._next_numeric_filename())
+            mol = structures.new_molecule(f, fname, charge, mult)
+            if not structures.in_place(f, root, mol):
+                target = os.path.join(root, mol.xyz_path)
                 try:
+                    data = structures.file_data(f, mol)
                     self.app.history.file(target)
-                    self.app.history.wrote(target, coords_mod.write_xyz(target, f.atoms, meta))
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with open(target, "wb") as fh:
+                        fh.write(data)
+                    self.app.history.wrote(target, data)
                 except Exception as e:
                     errors.append("{}: write failed: {}".format(f.label, e))
                     continue
@@ -1788,15 +1729,6 @@ class MoleculesTab(ttk.Frame):
         if unknown:
             say += " {} without a charge (yellow).".format(unknown)
         return names, say
-
-    def _unique_filename(self, base):
-        """A molecule filename not already used in the project (base, base_2, ...)."""
-        fname = base
-        i = 2
-        while self.app.project.molecule_by_filename(fname):
-            fname = "{}_{}".format(base, i)
-            i += 1
-        return fname
 
     def _update_preview(self, mol):
         # Keep the structure depiction in sync with the previewed molecule.
@@ -2363,9 +2295,9 @@ class MoleculesTab(ttk.Frame):
         for idx, (atoms, meta, comment) in enumerate(frames):
             if atoms:
                 tail = " (frame {})".format(idx) if multi else ""
-                found.append(_Found(atoms, meta, comment, stem=None,
-                                    origin="pasted from clipboard" + tail,
-                                    label="from the clipboard" + tail))
+                found.append(structures.Found(atoms, meta, comment, stem=None,
+                                              origin="pasted from clipboard" + tail,
+                                              label="from the clipboard" + tail))
         species = self._charges_of(found)
         with self._step("pasting") as step:
             added, charges = self._add_structures(found, species, errors)

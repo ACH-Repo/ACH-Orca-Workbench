@@ -123,7 +123,7 @@ def _attributes_defined_in_the_app():
     import tkinter as tk
     from tkinter import simpledialog, ttk
     names = {"master", "tk", "children"}      # set on every widget by tkinter itself
-    for cls in (tk.Tk, tk.Toplevel, tk.Canvas, tk.Text, tk.Listbox, ttk.Frame, ttk.Treeview,
+    for cls in (tk.Tk, tk.Toplevel, tk.Canvas, tk.Text, tk.Listbox, tk.Menu, ttk.Frame, ttk.Treeview,
                 ttk.Entry, ttk.Combobox, simpledialog.Dialog, dict, list, object, Exception):
         names.update(dir(cls))
     for path in _modules():
@@ -139,6 +139,8 @@ def _attributes_defined_in_the_app():
                             for n in ast.walk(t):
                                 if isinstance(n, ast.Name):
                                     names.add(n.id)
+                                    if n.id == "__slots__":
+                                        names.update(ast.literal_eval(item.value))
                     elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
                         names.add(item.target.id)
             elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):

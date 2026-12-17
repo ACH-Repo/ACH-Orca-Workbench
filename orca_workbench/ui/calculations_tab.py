@@ -33,11 +33,13 @@ from orca_workbench.core import config as config_mod
 from orca_workbench.core import coords as coords_mod
 from orca_workbench.core import discovery as discovery_mod
 from orca_workbench.core import geomspec as geomspec_mod
+from orca_workbench.core import calc_state
 from orca_workbench.core import molom_link
 from orca_workbench.core import procs
 from orca_workbench.core import inputs as inputs_mod
 from orca_workbench.ui.shortcuts import forget_edits, install_tree_shift_select
 from orca_workbench.core import local_runner as local_runner_mod
+from orca_workbench.core.local_runner import LOCAL_JOB
 from orca_workbench.core import orca_parser
 from orca_workbench.core import orca_plot as orca_plot_mod
 from orca_workbench.core import parent_geometry
@@ -57,9 +59,6 @@ from orca_workbench.ui.plot_window import LivePlotWindow
 from orca_workbench.ui.progress import ProgressDialog
 from orca_workbench.ui.tooltip import tip
 
-
-# Sentinel job id for jobs run by the local runner (vs a numeric SLURM id).
-LOCAL_JOB = "local"
 
 ALWAYS = "(always)"     # no condition
 FIELD_NAMES = {"molecule": "molecule", "recipe": "recipe", "category": "category",
@@ -636,52 +635,9 @@ class CalculationsTab(ttk.Frame):
     def _own_state(self, calc):
         # type: (PlannedCalc) -> Tuple[str, str, bool, bool]
         """(label, tag, done, active). done = finished OK; active = queued/running."""
-        if not calc.exported:
-            return ("planned", "notbuilt", False, False)
-        if not calc.job_id:
-            return ("built, not submitted", "built", False, False)
-        # Local-run jobs: only THIS app's runner can have one running. If the
-        # runner isn't tracking it as live, it can't still be running (local jobs
-        # die with the app) — so an incomplete .out means it was interrupted.
-        if calc.job_id == LOCAL_JOB:
-            if self._local_runner is not None:
-                st = self._local_runner.state(calc.id)
-                if st == local_runner_mod.QUEUED:
-                    return ("local: queued", "running", False, True)
-                if st == local_runner_mod.RUNNING:
-                    return ("local: running", "running", False, True)
-                if st == local_runner_mod.CANCELLED:
-                    return ("local: cancelled", "interrupted", False, False)
-            parsed = self._parse_out(calc)
-            if parsed is None:
-                return ("interrupted — no output (local run was lost)", "interrupted", False, False)
-            if parsed.get("has_error"):
-                return ("error in output", "error", False, False)
-            if parsed.get("terminated_normally"):
-                return ("done — terminated normally", "done", True, False)
-            return ("interrupted — local run stopped before finishing",
-                    "interrupted", False, False)
-        # Cluster job (numeric id). squeue is the source of truth for "running".
-        sq = self._squeue_states
-        if sq and calc.job_id in sq:
-            return ("queue: {}".format(sq[calc.job_id]), "running", False, True)
-        parsed = self._parse_out(calc)
-        if parsed is not None:
-            if parsed.get("has_error"):
-                return ("error in output", "error", False, False)
-            if parsed.get("terminated_normally"):
-                return ("done — terminated normally", "done", True, False)
-            # .out exists but incomplete. If we've actually queried squeue and the
-            # job isn't there, it left the queue without finishing = interrupted.
-            if sq is not None:
-                return ("interrupted — job left the queue before finishing",
-                        "interrupted", False, False)
-            return ("running — {}".format(orca_parser.short_status(parsed)), "running", False, True)
-        # No .out. If squeue was queried and the job is gone, it never produced
-        # output = interrupted; otherwise it's freshly submitted.
-        if sq is not None:
-            return ("interrupted — job not in queue, no output", "interrupted", False, False)
-        return ("submitted (job {})".format(calc.job_id), "running", False, True)
+        return calc_state.own_state(
+            calc, self._parse_out, self._squeue_states,
+            self._local_runner.state if self._local_runner is not None else None)
 
     def _gate_status(self, calc):
         # type: (PlannedCalc) -> str
@@ -1367,14 +1323,19 @@ class CalculationsTab(ttk.Frame):
             self.app.project.planned_calcs.extend(new)
         self.app.mark_dirty()
         self.refresh()
-        self.tree.selection_set([c.id for c in new])
-        self.tree.see(new[-1].id)
-        self.tree.see(new[0].id)
-        self.tree.focus(new[0].id)
+        self.select_rows([c.id for c in new])
         self.tree.focus_set()
         self.app.set_status("Added {}. They are selected.".format(batch_add.count(entries)))
         if constraints_next:
             self._edit_geom_specs([c for c in new if self._is_opt(c)])
+
+    def select_rows(self, ids):
+        # type: (List[str]) -> None
+        """Select these rows and bring the first one into view."""
+        self.tree.selection_set(ids)
+        self.tree.see(ids[-1])
+        self.tree.see(ids[0])
+        self.tree.focus(ids[0])
 
     def _selected(self):
         # type: () -> List[PlannedCalc]

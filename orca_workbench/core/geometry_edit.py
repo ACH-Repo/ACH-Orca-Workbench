@@ -33,7 +33,7 @@ class Outcome(object):
         self.review = review
 
 
-def _same_coordinates(a, b, tolerance=2e-4):
+def same_coordinates(a, b, tolerance=2e-4):
     if len(a) != len(b):
         return False
     return all(species.element(p[0]) == species.element(q[0])
@@ -92,7 +92,7 @@ class GeometryEdit(object):
         mol = self.mol
         if not atoms:
             return self._emptied()
-        if _same_coordinates(self._last_atoms, atoms):
+        if same_coordinates(self._last_atoms, atoms):
             return Outcome("Saved in {}, nothing changed.".format(self.editor), changed=False)
         if mol.smiles != self._last_smiles:
             # Typed in by hand since: that one belongs to the geometry of then.
