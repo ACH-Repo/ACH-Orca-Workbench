@@ -10,6 +10,7 @@ chunks — which is the most common explanation for "I can't see the file
 updating during the run".
 """
 
+import difflib
 import os
 import re
 import shlex
@@ -29,9 +30,10 @@ _PLACEHOLDERS = ("CORES", "JOBID", "RUNDIR", "INPFILE", "USERMAIL", "PREAMBLE")
 # can be flagged before jobs are built with a broken script.
 REQUIRED_PLACEHOLDERS = ("CORES", "RUNDIR", "INPFILE")
 
-# Per-machine SLURM template override (partition, mem, walltime, account, …) lives
-# in the user config — NOT in project files, so a shared/published project never
-# carries one site's queue names. Empty/unset = use the packaged default below.
+# The general script of the user (partition, mem, walltime, account, …) lives in the
+# user config, not in project files, so a shared/published project carries no queue names
+# of one site. Empty/unset = use the packaged default below. A project can have a script
+# of its own (Project.slurm_template), if the user asks for that.
 CONFIG_KEY = "slurm_template"
 
 
@@ -42,15 +44,16 @@ def default_template_text():
         return f.read()
 
 
-def load_template(path=None):
-    # type: (Optional[str]) -> str
-    """The effective SLURM template. An explicit `path` always wins (used by
-    tests/builders); otherwise a user override stored in config takes precedence
-    over the packaged default, so 'Settings ▸ SLURM submit script…' changes
-    (e.g. --partition=short) apply everywhere jobs are built."""
+def load_template(path=None, project=None):
+    # type: (Optional[str], object) -> str
+    """The effective SLURM template: that of the file `path` (tests), else the one
+    `project` has for itself, else the user's general one from the config, else the
+    packaged default. Whatever builds a job of a project must pass the project."""
     if path:
         with open(path, "r", encoding="utf-8") as f:
             return f.read()
+    if project is not None and project.slurm_template.strip():
+        return project.slurm_template
     try:
         from orca_workbench.core import config as config_mod
         override = config_mod.get(CONFIG_KEY)
@@ -59,6 +62,48 @@ def load_template(path=None):
     except Exception:
         pass
     return default_template_text()
+
+
+def set_project_template(project, text):
+    # type: (object, str) -> Optional[int]
+    """Give `project` a script of its own; the general one, or an empty text, takes it away.
+    Returns None if that changes nothing, else how many calculations were built with the
+    script from before and not submitted: they have to be built again."""
+    if not text.strip() or text.strip() == load_template().strip():
+        text = ""
+    if text.strip() == project.slurm_template.strip():
+        return None
+    project.slurm_template = text
+    n = 0
+    for c in project.planned_calcs:
+        if c.exported and not c.job_id:
+            c.exported = False
+            n += 1
+    return n
+
+
+def project_template_notes(project, most=8):
+    # type: (object, int) -> list
+    """Lines for the log if the project has a script of its own: how it differs from the
+    general one, and which fixes it lacks. So that an exclusion is not forgotten."""
+    if not project.slurm_template.strip():
+        return []
+    where = "Settings > SLURM submit script > Overwrite"
+    old, new = load_template().splitlines(), project.slurm_template.splitlines()
+    changed = [ln for ln in difflib.unified_diff(old, new, lineterm="", n=0)
+               if ln[:1] in "+-" and ln[1:].strip() and ln[:3] not in ("+++", "---")]
+    out = ["NOTE this project has its own SLURM script ({}). {}".format(
+        where, "Compared with the general one:" if changed else
+        "It is the same as the general one.")]
+    out += ["  {} {}".format(ln[0], ln[1:]) for ln in changed[:most]]
+    if len(changed) > most:
+        out.append("  ... and {} more lines".format(len(changed) - most))
+    missing = missing_fixes(project.slurm_template)
+    if missing:
+        out.append("  It lacks {} of the packaged script:".format(
+            "a fix" if len(missing) == 1 else "{} fixes".format(len(missing))))
+        out += ["  - " + why for why in missing]
+    return out
 
 
 def missing_required_placeholders(text):

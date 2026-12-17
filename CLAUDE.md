@@ -199,7 +199,7 @@ off the core path and gracefully degradable.
   standard, and safe vs. typing in fields).
 - **Editable SLURM template + DEBUG recipes** (same branch) — the SLURM submit
   script is now editable per-machine via **Settings ▸ SLURM submit script…**
-  (`_SlurmTemplateDialog`), stored in config (`slurm_template` key, NOT in project
+  (`ui/slurm_dialog.py`), stored in config (`slurm_template` key, NOT in project
   files) so changing e.g. `--partition=long`→`short` applies to every built job;
   `slurm.load_template()` prefers the override, falls back to the packaged
   `data/slurm_template.sh`, and editing to match the default clears the override
@@ -1196,6 +1196,11 @@ off the core path and gracefully degradable.
   (`check`) is a folder conflict whatever its text says; the line above the table explains it.
   (j) **Macro warning** in red capitals is his text; the part on the save file was corrected:
   only the project in memory is protected, files are not (`macro_window.TRUST`).
+  (k) **SLURM script of one project** (Christian, 2026-12-17): `Project.slurm_template`, edited
+  with Overwrite in `ui/slurm_dialog.py`. Whatever builds a job of a project calls
+  `slurm.load_template(project=...)`; only `--run FILE.inp` has no project. Changes go through
+  `slurm.set_project_template` (built, unsubmitted calculations have to be built again). The
+  hover text of Overwrite is his and shows with tooltips off (`tip(..., always=True)`).
 
 ## Open work / TODO
 - **MoloM side of the round trip** (found 2026-12-16, Christian decides; nothing

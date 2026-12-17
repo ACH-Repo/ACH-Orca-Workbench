@@ -1540,7 +1540,7 @@ class CalculationsTab(ttk.Frame):
                 "1 calculation was" if n_active == 1 else
                 "{} calculations were".format(n_active)))
         try:
-            template = slurm_mod.load_template()
+            template = slurm_mod.load_template(project=self.app.project)
         except Exception as e:
             messagebox.showerror("Slurm template missing", str(e))
             return 0
@@ -1788,6 +1788,8 @@ class CalculationsTab(ttk.Frame):
         if not candidates:
             self.app.set_status("Nothing submitted." + left_out)
             return
+        for line in slurm_mod.project_template_notes(self.app.project):
+            self._log(line)
         # Advisory: warn about derived calcs whose parent isn't done.
         not_ready = []
         for c in candidates:
@@ -2101,7 +2103,7 @@ class CalculationsTab(ttk.Frame):
                                  "login node.")
             return
         try:
-            template = slurm_mod.load_template()
+            template = slurm_mod.load_template(project=self.app.project)
         except Exception as e:
             messagebox.showerror("Slurm template missing", str(e))
             return
@@ -2467,6 +2469,9 @@ class CalculationsTab(ttk.Frame):
         self._pipeline_ids -= {h.calc.id for h in self._left_out}
         n_resume = self._rearm_pipeline()
         self._log_clear()
+        if not self._local_mode:
+            for line in slurm_mod.project_template_notes(self.app.project):
+                self._log(line)
         left_out = self._log_left_out()
         if left_out:
             self.app.set_status("Pipeline started." + left_out)
@@ -2505,7 +2510,7 @@ class CalculationsTab(ttk.Frame):
             self._squeue_states = slurm_runtime.query_states()
 
         try:
-            template = slurm_mod.load_template()
+            template = slurm_mod.load_template(project=self.app.project)
         except Exception as e:
             self._log("Pipeline halted — slurm template missing: {}".format(e))
             self.refresh()
@@ -3211,7 +3216,7 @@ class CalculationsTab(ttk.Frame):
                 return None, None, "{} not found next to the ORCA executable:\n{}".format(tool, exe)
             return [exe] + list(tool_args), dict(cwd=rundir_abs, **procs.hidden()), None
         import shlex
-        template = slurm_mod.load_template()
+        template = slurm_mod.load_template(project=self.app.project)
         modules = "\n".join(ln for ln in template.splitlines()
                             if ln.strip().startswith("module load"))
         inner = " ".join([tool] + [shlex.quote(a) for a in tool_args])
@@ -3756,10 +3761,14 @@ class CalculationsTab(ttk.Frame):
         return "break"
 
     def _note_template_fixes(self):
-        """A user's own saved submit script that lacks fixes of the packaged one:
-        say so in the log at every build, and once per session in a window. The
-        saved script is never changed by the app."""
-        missing = slurm_mod.override_missing_fixes()
+        """A project with a script of its own: say in the log how it differs from the
+        general one. Else, a user's own saved submit script that lacks fixes of the
+        packaged one: say so in the log at every build, and once per session in a
+        window. No saved script is ever changed by the app."""
+        own = slurm_mod.project_template_notes(self.app.project)
+        for line in own:
+            self._log(line)
+        missing = [] if own else slurm_mod.override_missing_fixes()
         if not missing:
             return
         self._log("NOTE your own SLURM submit script (Settings > SLURM submit script) "

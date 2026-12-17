@@ -20,6 +20,13 @@ commit messages and in `CLAUDE.md`.
   results are not protected from a macro. It also says when a file never uses `project`:
   then it is an ordinary Python script and not a macro.
 
+- **Settings > SLURM submit script > Overwrite** changes the script for the open project
+  only, for example to leave out a node. It is saved in the project file. Calculations
+  that were built but not submitted have to be built again. Build and Submit say in the
+  log how the script of the project differs from the general one. Older versions of
+  Orcastrator ignore the project's script and drop it when they save the project.
+- The text above the SLURM script is down to two sentences.
+
 ### Run 4: macros, and a guide for AI agents
 
 **Macros (new menu Macro, between Settings and Help)**

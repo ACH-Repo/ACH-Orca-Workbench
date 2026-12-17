@@ -108,10 +108,11 @@ def screen_at(widget, x, y):
 
 
 class Tooltip(object):
-    def __init__(self, widget, text, delay=450):
-        # type: (tk.Widget, str, int) -> None
+    def __init__(self, widget, text, delay=450, always=False):
+        # type: (tk.Widget, str, int, bool) -> None
         self.widget = widget
         self.text = text
+        self.always = always        # shown even with tooltips switched off
         self.delay = delay
         self._after_id = None
         self._tip = None
@@ -127,7 +128,7 @@ class Tooltip(object):
         return self.text
 
     def _schedule(self, _event=None):
-        if not _ENABLED:
+        if not (_ENABLED or self.always):
             return
         self._unschedule()
         self._after_id = self.widget.after(self.delay, self._show)
@@ -172,7 +173,7 @@ class Tooltip(object):
 
     def _show(self):
         self._after_id = None
-        if self._tip is not None or not _ENABLED or not self._text():
+        if self._tip is not None or not (_ENABLED or self.always) or not self._text():
             return
         try:
             x, y = self.widget.winfo_pointerxy()
@@ -267,7 +268,8 @@ def tip_tabs(notebook, texts):
     return TabTooltip(notebook, texts)
 
 
-def tip(widget, text):
-    # type: (tk.Widget, str) -> Tooltip
-    """Show `text` when the pointer rests on `widget`."""
-    return Tooltip(widget, text)
+def tip(widget, text, always=False):
+    # type: (tk.Widget, str, bool) -> Tooltip
+    """Show `text` when the pointer rests on `widget`; with `always`, also while "Show
+    tooltips" is off."""
+    return Tooltip(widget, text, always=always)

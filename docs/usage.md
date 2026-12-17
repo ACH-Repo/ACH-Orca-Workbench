@@ -316,6 +316,26 @@ in its run folder. If you saved your own submit script under
 itself: the app says so when you build, and the editor lists what is
 missing.
 
+### A SLURM script for one project only
+
+**Settings > SLURM submit script** holds for every project on this computer. To change
+something for the open project only, for example to leave out a node that has problems,
+press **Overwrite** there. A second window opens with the script that is in use now. Add
+your line, such as
+
+```bash
+#SBATCH --exclude=cstd01-010
+```
+
+and press **Save**. The script is saved in the project file, so it also holds for
+`--execute_project`. Calculations that were built already but not submitted have to be
+built again. At every Build and Submit the log says how the script of the project differs
+from the general one. To go back, press **Overwrite** again, then **Reset to general
+script** and **Save**.
+
+The script of a project does not follow later changes of the general one. Versions of
+Orcastrator from before this feature ignore it, and drop it when they save the project.
+
 ### Restarting from the output
 
 Right-click a failed calc and choose **Restart from the .out (N failed)...**,

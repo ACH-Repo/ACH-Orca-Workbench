@@ -214,6 +214,9 @@ class Project(object):
                                       # or the "<builtin>" sentinel for the packaged recipes.
     workflow: Optional[dict] = None   # Workflow node-graph (see core/workflow.py),
                                       # stored as a plain dict for forward-compat.
+    slurm_template: str = ""          # a SLURM submit script for this project only; empty:
+                                      # the general one (core/slurm.py). Not written when
+                                      # empty. Versions before it existed drop it on saving.
 
     def to_dict(self):
         # Note: usermail is intentionally NOT serialised — see field comment.
@@ -226,6 +229,8 @@ class Project(object):
             "recipe_dirs": list(self.recipe_dirs),
             "workflow": self.workflow,
         }
+        if self.slurm_template:
+            out["slurm_template"] = self.slurm_template
         flags = _molecule_flags(self.molecules)
         if flags:
             out["molecule_flags"] = flags
@@ -253,6 +258,7 @@ class Project(object):
             recipe_dir=(dirs[0] if dirs else None),
             recipe_dirs=list(dirs),
             workflow=d.get("workflow"),
+            slurm_template=str(d.get("slurm_template") or ""),
         )
 
     def root(self):

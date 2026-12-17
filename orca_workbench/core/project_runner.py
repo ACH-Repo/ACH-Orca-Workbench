@@ -442,10 +442,12 @@ class ProjectRunner(object):
         """Build all + submit as a SLURM dependency chain (parent geometry via
         xyzfile + afterok). Mirrors the GUI's submit_unattended, headless."""
         try:
-            template = slurm_mod.load_template()
+            template = slurm_mod.load_template(project=self.project)
         except Exception as e:
             return {"built": 0, "launched": 0, "skipped": n_skipped, "mode": "slurm",
                     "message": "slurm template missing: {}".format(e)}
+        for line in slurm_mod.project_template_notes(self.project):
+            self.log(line)
         mail = config_mod.get("usermail", "") or ""
         jobmap = dict(self._jobs)   # calc id -> job id, from the ones already queued
         built = submitted = failed = 0
