@@ -1,9 +1,0 @@
-{
-  "name": "Imported: OPT/HF",
-  "calctype": "OPT",
-  "method_label": "HF",
-  "variant": "imported",
-  "favorite": false,
-  "created_at": "2026-12-16T19:56:33",
-  "template": "! HF STO-3G Opt\n%pal nprocs 2 end\n\n!!##COORDS_SEC##!!\n\n"
-}

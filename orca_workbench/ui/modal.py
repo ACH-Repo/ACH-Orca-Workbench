@@ -135,6 +135,19 @@ class ScrollArea(ttk.Frame):
         except tk.TclError:
             pass
 
+    def see(self, widget):
+        """Scroll just so far that `widget`, somewhere in `inner`, can be seen."""
+        self._fit()                             # it may have been made this moment
+        self.update_idletasks()
+        top = widget.winfo_rooty() - self.inner.winfo_rooty()
+        bottom = top + widget.winfo_height()
+        seen, height = self.canvas.canvasy(0), self.canvas.winfo_height()
+        whole = max(1, self.inner.winfo_reqheight())
+        if bottom > seen + height:
+            self.canvas.yview_moveto((bottom - height) / whole)
+        elif top < seen:
+            self.canvas.yview_moveto(top / whole)
+
     def _lift(self, tries=20):
         """Move the window up where it would go off the bottom of the screen."""
         try:

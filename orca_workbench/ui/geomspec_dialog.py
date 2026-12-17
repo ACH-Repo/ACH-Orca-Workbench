@@ -99,7 +99,7 @@ class GeomSpecDialog(tk.Toplevel):
 
         area = ScrollArea(self)      # so that Save stays in reach with many rows
         area.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
-        self._body = area.inner
+        self._area, self._body = area, area.inner
         ttk.Label(self._body, text=(
             "Hold bonds, angles, dihedrals or atoms during the optimisation, or scan them over "
             "a range. Atom numbers start at 0. An empty value keeps what the starting geometry "
@@ -280,6 +280,7 @@ class GeomSpecDialog(tk.Toplevel):
         self._changed()
         self.update_idletasks()
         if rec["each"].get() and rec.get("entries"):
+            self._area.see(self._table)         # below the edge on a small screen
             rec["entries"][0].focus_set()
 
     def _paste(self):
@@ -350,6 +351,7 @@ class GeomSpecDialog(tk.Toplevel):
                 e.grid(row=i + 2, column=2 * k + 1, sticky=tk.W, padx=(4, 2), pady=1)
                 e.bind("<<Paste>>", lambda ev, r=rec, j=i: self._paste_column(r, j))
                 e.bind("<Return>", lambda ev, r=rec, j=i: self._enter_below(ev, r, j))
+                e.bind("<FocusIn>", lambda ev: self._area.see(ev.widget))
                 rec["entries"].append(e)
                 ttk.Label(self._table, text=_now(kind, atoms, geometry),
                           style="Muted.TLabel").grid(row=i + 2, column=2 * k + 2, sticky=tk.W,

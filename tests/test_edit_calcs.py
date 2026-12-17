@@ -406,3 +406,28 @@ def test_deriving_from_a_single_point_can_be_built(gui, tab):
     tab.refresh()
     tab.on_build()                                  # its orbitals are not there yet
     assert not new.exported
+
+
+def test_the_table_of_values_is_scrolled_into_view(gui, tab):
+    """On a small screen it lies below the edge of the window."""
+    calcs = [add_calc(gui, "c%d" % i, m) for i, m in enumerate(("000", "001", "002"))]
+    tab._edit_geom_specs(calcs)
+    w = window(gui, GeomSpecDialog)
+    w._area._room = (0, 0, 800, 420)
+    w._add_row("A", "1 0 2", "110")
+    w._rows[0]["each"].set(True)
+    w._one_each(w._rows[0])
+    gui.update()
+    canvas = w._area.canvas
+
+    def visible(e):
+        top = e.winfo_rooty() - canvas.winfo_rooty()
+        return 0 <= top and top + e.winfo_height() <= canvas.winfo_height()
+    assert w._area.inner.winfo_height() > canvas.winfo_height()     # it does not fit
+    entries = w._rows[0]["entries"]
+    assert visible(entries[0])
+    canvas.yview_moveto(0)
+    entries[2].focus_force()
+    gui.update()
+    assert visible(entries[2])
+    w.destroy()

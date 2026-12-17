@@ -1996,11 +1996,14 @@ class CalculationsTab(ttk.Frame):
             # already exists (re-import) — then reuse it.
             if self.app.get_recipe(recipe.name) is not None:
                 return
+            # Into the project's own folder: they are made for these calculations, and
+            # the first recipe folder is the program's own unless somebody changed it.
             try:
-                inputs_mod.save_recipe(recipe, self.app.recipe_dir)
+                inputs_mod.save_recipe(recipe, os.path.join(
+                    self.app.project.root(), inputs_mod.PROJECT_RECIPES))
             except OSError as e:
                 self._log("Import: could not save recipe {!r}: {}".format(recipe.name, e))
-            self.app.recipes.append(recipe)
+            self.app.recipes.append(recipe)     # the same list as existing_recipes below
 
         self._take_recipes_along(os.path.join(src, inputs_mod.PROJECT_RECIPES))
 
@@ -2016,6 +2019,8 @@ class CalculationsTab(ttk.Frame):
         for err in s["errors"]:
             self._log("  ! " + err)
 
+        if any(r.source_path for r in s["new_recipes"].values()):
+            self.app.add_recipe_dir(inputs_mod.PROJECT_RECIPES)
         relinked = 0
         if s["imported"]:
             self.app.mark_dirty()

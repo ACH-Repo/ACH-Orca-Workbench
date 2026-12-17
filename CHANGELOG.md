@@ -38,6 +38,8 @@ commit messages and in `CLAUDE.md`.
   pointed at files that were not there.
 - "Import calcs..." keeps constraints, scans, extra keywords, and the link from a FREQ
   to its OPT. Recipes beside the calculations are copied into the project.
+- "Import calcs..." saves the recipes it makes from the inputs in the folder `recipes`
+  beside the project file. They used to go into the program's own recipes.
 - A calculation that starts from a FREQ, an NMR job or a single point could never be
   built, because such a job writes no geometry. It takes the one that job was
   calculated at.

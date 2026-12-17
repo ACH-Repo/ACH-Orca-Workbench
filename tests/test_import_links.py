@@ -143,6 +143,13 @@ def test_import_in_the_window_says_so_without_a_box(gui, tmp_path, monkeypatch):
     assert "1 have constraints" in text and "1 are linked" in text
     assert not gui.boxes.seen
     assert [tab.tree.item(i, "values")[3] for i in tab.tree.get_children("")].count("OPT a") == 1
+    # The recipes made from the inputs belong to this project, not to the program.
+    own = os.path.join(gui.project.root(), "recipes")
+    assert len(os.listdir(own)) == 2 and "recipes" in gui.project.recipe_dirs
+    gui.app.reload_recipes()
+    for c in gui.project.planned_calcs:
+        recipe = gui.app.get_recipe(c.recipe_name)
+        assert os.path.dirname(recipe.source_path) == own
 
 
 def test_recipes_beside_the_calculations_come_along(gui, tmp_path, monkeypatch):
