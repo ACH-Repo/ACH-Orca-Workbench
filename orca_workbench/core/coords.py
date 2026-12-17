@@ -560,7 +560,7 @@ def write_xyz(path, atoms, metadata=None):
     lines = [str(len(atoms)), comment]
     for symbol, x, y, z in atoms:
         clean = "".join(ch for ch in symbol if ch.isalpha())
-        lines.append("{:<2} {:10.5f} {:10.5f} {:10.5f}".format(clean, x, y, z))
+        lines.append("{:<2} {:14.8f} {:14.8f} {:14.8f}".format(clean, x, y, z))
     data = "".join(ln + os.linesep for ln in lines).encode("utf-8")
     with open(path, "wb") as f:
         f.write(data)

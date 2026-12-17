@@ -564,7 +564,7 @@ class RecipesTab(ttk.Frame):
         if target is None:
             return                                   # cancelled
         with self._step("new recipe '{}'".format(recipe.name)) as step:
-            self._ensure_recipe_dir_registered(target)
+            self.app.add_recipe_dir(target)
             try:
                 self._write_new(recipe, target, step)
             except Exception as e:
@@ -647,7 +647,7 @@ class RecipesTab(ttk.Frame):
         new = []
         with self._step("pasting") as step:
             try:
-                self._ensure_recipe_dir_registered(inputs_mod.PROJECT_RECIPES)
+                self.app.add_recipe_dir(inputs_mod.PROJECT_RECIPES)
                 used = {r.name for r in self.app.recipes}
                 for item in items:
                     recipe = Recipe.from_dict(dict(item, created_at=None, favorite=False))
@@ -666,22 +666,6 @@ class RecipesTab(ttk.Frame):
         self.tree.selection_set([r.source_path for r in new])
         self.tree.see(new[0].source_path)
         self.app.set_status("Pasted {} into {}.".format(_many(new), folder))
-
-    def _ensure_recipe_dir_registered(self, path):
-        """`path` may be relative to the project, as it then stands in its list."""
-        from orca_workbench.ui.app import DEFAULT_RECIPE_SENTINEL
-        try:
-            dirs = list(self.app.project.recipe_dirs) or [DEFAULT_RECIPE_SENTINEL]
-            wanted = _same(self.app._resolve_recipe_dir(path))
-            if any(_same(self.app._resolve_recipe_dir(d)) == wanted for d in dirs):
-                return
-            dirs.append(path)
-            self.app.project.recipe_dirs = dirs
-            self.app.mark_dirty()
-            self.app.reload_recipes()
-            self.app.set_status("Recipe folder added to this project: {}".format(path))
-        except Exception:
-            pass
 
     def _unique_name(self, base):
         existing = {r.name for r in self.app.recipes}
@@ -815,11 +799,6 @@ def _many(recipes):
     if len(recipes) == 1:
         return "the recipe '{}'".format(recipes[0].name)
     return "{} recipes".format(len(recipes))
-
-
-def _same(path):
-    # type: (str) -> str
-    return os.path.normcase(os.path.abspath(path))
 
 
 def _fmt_created(iso):

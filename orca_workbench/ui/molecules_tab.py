@@ -1689,7 +1689,7 @@ class MoleculesTab(ttk.Frame):
         if names:
             self.app.mark_dirty()
             self.refresh()
-            self.select_rows(names[:1])
+            self.select_rows(names)
         self.app.set_status("Imported {}.{}{}".format(
             _many(names), charges, " {} failed.".format(len(errors)) if errors else ""))
         self._report_errors("import", errors, "could not be imported")
@@ -2374,7 +2374,7 @@ class MoleculesTab(ttk.Frame):
         if added:
             self.app.mark_dirty()
             self.refresh()
-            self.select_rows(added[:1])
+            self.select_rows(added)
             self.app.set_status(
                 "Added {} structure(s) from clipboard XYZ ({} atoms).{}".format(
                     len(added), len(frames[0][0]), charges))

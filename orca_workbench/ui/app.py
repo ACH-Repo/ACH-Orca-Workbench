@@ -905,6 +905,21 @@ class App(object):
             return os.path.join(self.project.root(), d)
         return d
 
+    def add_recipe_dir(self, path):
+        # type: (str) -> None
+        """Add a folder to the recipe folders of this project, unless it is one of
+        them already. `path` may be relative to the project, as it then stands in
+        its list."""
+        def same(d):
+            return os.path.normcase(os.path.abspath(self._resolve_recipe_dir(d)))
+        dirs = list(self.project.recipe_dirs) or [DEFAULT_RECIPE_SENTINEL]
+        if same(path) in [same(d) for d in dirs]:
+            return
+        self.project.recipe_dirs = dirs + [path]
+        self.mark_dirty()
+        self.reload_recipes()
+        self.set_status("Recipe folder added to this project: {}".format(path))
+
     def reload_recipes(self):
         # Resolve the ordered list of recipe folders (the project's list, or just
         # the built-in default when none are set). The first folder is the

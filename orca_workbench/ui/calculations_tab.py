@@ -38,6 +38,7 @@ from orca_workbench.ui.shortcuts import forget_edits, install_tree_shift_select
 from orca_workbench.core import local_runner as local_runner_mod
 from orca_workbench.core import orca_parser
 from orca_workbench.core import orca_plot as orca_plot_mod
+from orca_workbench.core import parent_geometry
 from orca_workbench.core import provenance as provenance_mod
 from orca_workbench.core import restart as restart_mod
 from orca_workbench.core import run_folders
@@ -458,7 +459,7 @@ class CalculationsTab(ttk.Frame):
             return ttk.Radiobutton(geom, text=text, variable=self.geom_mode_var, value=value,
                                    command=lambda: self._on_field_change("geometry"))
         self.rb_init = radio("the molecule's own coordinates", "initial")
-        self.rb_parent = radio("optimised by:", "parent")
+        self.rb_parent = radio("of calculation:", "parent")
         self.rb_file = radio("file:", "file")
         tip(self.rb_init, "Start from the coordinates on the Molecules tab.")
         tip(self.rb_parent, "Start from the geometry that another calculation of this molecule "
@@ -913,7 +914,7 @@ class CalculationsTab(ttk.Frame):
         """The states of several calculations, for the box below the fields."""
         states = {}     # type: Dict[str, int]
         for c in calcs:
-            label = self._display_state(c)[0]
+            label = self._display_state(c)[0].split(" (")[0]     # without which parent
             states[label] = states.get(label, 0) + 1
         return "\n".join(["{} calculations selected. Build, Submit, Remove and the fields above "
                           "act on all of them.".format(len(calcs)), ""] +
@@ -1046,6 +1047,8 @@ class CalculationsTab(ttk.Frame):
             pgeo = self._parent_geometry_path(parent, mol)
             if not pgeo or not os.path.isfile(pgeo):
                 return False, "parent geometry not ready"
+            if calc.orbital_source and not self._own_state(parent)[2]:
+                return False, "parent orbitals not ready"
         elif src.startswith("file:"):
             abs_p = os.path.join(self.app.project.root(), src[len("file:"):])
             if not os.path.isfile(abs_p):
@@ -1057,10 +1060,7 @@ class CalculationsTab(ttk.Frame):
         return True, ""
 
     def _parent_geometry_path(self, parent, mol):
-        if not parent.rundir:
-            return None
-        # ORCA writes the optimised geometry to <basename>.xyz in the run dir.
-        return os.path.join(self.app.project.root(), parent.rundir, mol.filename + ".xyz")
+        return parent_geometry.find(self.app.project, parent, self.app.get_recipe)
 
     def _target_dir(self, calc, mol, recipe):
         if mol is None or recipe is None:
@@ -1536,16 +1536,17 @@ class CalculationsTab(ttk.Frame):
             return "break"
         parents = [c for c in (self.app.project.calc_by_id(i) for i in self._clipboard_ids)
                    if c is not None]
-        made = len(parents)
         with self._step("pasting of {}".format(self._name_of(parents))):
             # Placeholder recipe = parent's recipe; user then edits it to FREQ/NMR/etc.
-            for parent in parents:
-                self._make_child(parent, parent.recipe_name)
+            made = [self._make_child(parent, parent.recipe_name) for parent in parents]
         if made:
             self.app.mark_dirty()
             self.refresh()
-            self.app.set_status("Pasted {} derived calc(s). Edit each one's Recipe to the "
-                                "follow-up type.".format(made))
+            self.tree.selection_set([c.id for c in made])
+            self.tree.see(made[-1].id)
+            self.tree.see(made[0].id)
+            self.app.set_status("Pasted {}, each starting from the geometry of the copied one. "
+                                "Choose the recipe on the right.".format(self._name_of(made)))
         return "break"
 
     # ------------------------------------------------------------- build
@@ -1761,8 +1762,7 @@ class CalculationsTab(ttk.Frame):
             if not pgeo or not os.path.isfile(pgeo):
                 raise ValueError("parent '{}' hasn't produced an optimised geometry yet "
                                  "(it must finish first)".format(self._short(parent)))
-            atoms, _ = coords_mod.read_xyz(pgeo)
-            return atoms
+            return parent_geometry.read(pgeo)
         if src.startswith("file:"):
             abs_p = os.path.join(root, src[len("file:"):])
             if abs_p.endswith(".xyz"):
@@ -1998,19 +1998,7 @@ class CalculationsTab(ttk.Frame):
                 self._log("Import: could not save recipe {!r}: {}".format(recipe.name, e))
             self.app.recipes.append(recipe)
 
-        # If the source ships its own recipes/ (the app writes one there), load them
-        # first so reconstructed calcs reuse the real recipes instead of duplicating.
-        src_recipes = os.path.join(src, "recipes")
-        if os.path.isdir(src_recipes):
-            have = {r.name for r in self.app.recipes}
-            added = 0
-            for r in inputs_mod.load_recipes_from_dir(src_recipes):
-                if r.name not in have:
-                    self.app.recipes.append(r)
-                    have.add(r.name)
-                    added += 1
-            if added:
-                self._log("Import: loaded {} recipe(s) from {}".format(added, src_recipes))
+        self._take_recipes_along(os.path.join(src, inputs_mod.PROJECT_RECIPES))
 
         s = discovery_mod.import_dir(self.app.project, src, save_recipe=_persist,
                                      existing_recipes=self.app.recipes)
@@ -2070,6 +2058,30 @@ class CalculationsTab(ttk.Frame):
                 "the cluster runs the whole set with no app open.")
             return
         self.submit_unattended([c.id for c in self._topo_order(cand)])
+
+    def _take_recipes_along(self, folder):
+        # type: (str) -> None
+        """Recipes that lie beside imported calculations go into this project's own
+        recipe folder, so that the calculations have them after the next start too."""
+        if not os.path.isdir(folder):
+            return
+        own = os.path.join(self.app.project.root(), inputs_mod.PROJECT_RECIPES)
+        here = os.path.isdir(own) and os.path.samefile(folder, own)
+        have = {r.name for r in self.app.recipes}
+        new = [r for r in inputs_mod.load_recipes_from_dir(folder) if r.name not in have]
+        if not new:
+            return
+        try:
+            for r in () if here else new:
+                r.source_path = None            # a new file, the old one stays
+                inputs_mod.save_recipe(r, own)
+        except OSError as e:
+            self._log("Import: could not copy the recipes into {}: {}".format(own, e))
+            self.app.recipes.extend(new)
+            return
+        self.app.add_recipe_dir(inputs_mod.PROJECT_RECIPES)
+        self.app.reload_recipes()
+        self._log("Import: took {} recipe(s) from {}".format(len(new), folder))
 
     def _topo_order(self, calcs):
         # type: (list) -> list
@@ -2187,14 +2199,14 @@ class CalculationsTab(ttk.Frame):
                     self._log("SKIP {}: parent calc missing".format(self._short(calc)))
                     n_skip += 1
                     continue
-                pxyz = self._unattended_parent_xyz(parent, mol, root)
+                pxyz = self._parent_geometry_path(parent, mol)
+                # An input with the coordinates in it (the parent does not optimise)
+                # is there already: they are copied, not read when the job starts.
+                xyz_ref = None if (pxyz or "").endswith(".inp") else pxyz
                 pj = jobmap.get(parent.id)
                 if pj:
                     deps.append(pj)
-                    xyz_ref = pxyz
-                elif self._own_state(parent)[2] and os.path.isfile(pxyz):
-                    xyz_ref = pxyz      # parent already done; geometry on disk, no dependency
-                else:
+                elif not (self._own_state(parent)[2] and pxyz and os.path.isfile(pxyz)):
                     self._log("SKIP {}: parent '{}' isn't finished or in this batch".format(
                         self._short(calc), self._short(parent)))
                     n_skip += 1
@@ -2254,15 +2266,6 @@ class CalculationsTab(ttk.Frame):
         self.app.set_status(
             "Unattended: {} submitted, {} skipped, {} already done — safe to disconnect.{}"
             .format(n_sub, n_skip, n_done, left_out))
-
-    def _unattended_parent_xyz(self, parent, mol, root):
-        """Absolute path to a parent calc's optimised geometry (ORCA writes
-        <mol>.xyz in the run dir), read by a child job at run time."""
-        rundir = parent.rundir
-        if not rundir:
-            prec = self.app.get_recipe(parent.recipe_name)
-            rundir = self._target_dir(parent, mol, prec)
-        return os.path.abspath(os.path.join(root, rundir, mol.filename + ".xyz"))
 
     def _unattended_source_out(self, src, mol, src_jobid, root):
         """Absolute path to a gate source's .out (named <jobname>-<jobid>.out by

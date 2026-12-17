@@ -143,3 +143,20 @@ def test_import_in_the_window_says_so_without_a_box(gui, tmp_path, monkeypatch):
     assert "1 have constraints" in text and "1 are linked" in text
     assert not gui.boxes.seen
     assert [tab.tree.item(i, "values")[3] for i in tab.tree.get_children("")].count("OPT a") == 1
+
+
+def test_recipes_beside_the_calculations_come_along(gui, tmp_path, monkeypatch):
+    """They were known until the program was closed; then: "recipe missing"."""
+    from orca_workbench.core.inputs import Recipe, save_recipe
+    from orca_workbench.ui import calculations_tab as tab_mod
+    write(tmp_path / "ext", "a", "OPT", "Opt", XYZ)
+    folder = str(tmp_path / "ext" / "recipes")
+    save_recipe(Recipe("THEIRS", "OPT", "HF", "! HF Opt\n\n!!##COORDS_SEC##!!\n"), folder)
+    monkeypatch.setattr(tab_mod.filedialog, "askdirectory", lambda **k: str(tmp_path / "ext"))
+    for _ in range(2):                                  # a second time changes nothing
+        gui.calculations.on_import_calcs()
+        own = os.path.join(gui.project.root(), "recipes")
+        assert len(os.listdir(own)) == len(os.listdir(folder)) == 1
+    assert "recipes" in gui.project.recipe_dirs
+    gui.app.reload_recipes()                            # as when the project is opened
+    assert gui.app.get_recipe("THEIRS") is not None

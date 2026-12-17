@@ -9,7 +9,7 @@ from orca_workbench.core import workflow
 from orca_workbench.ui.add_dialog import AddDialog, NO_FOLLOW_UP
 from orca_workbench.ui.calculations_tab import ALWAYS, DIFFERENT
 from orca_workbench.ui.geomspec_dialog import GeomSpecDialog
-from test_rows import focus, on_tab, said, select
+from test_rows import CTRL, focus, on_tab, said, select
 from test_windows import WATER, add_calc, add_molecule, opt_recipe
 
 
@@ -383,3 +383,26 @@ def test_only_locked_molecules(gui):
     assert str(t._batch_entries["charge"]["state"]) == "disabled"
     t._toggle_lock_selected()
     assert str(t._batch_entries["charge"]["state"]) == "normal"
+
+
+# ------------------------------------------------ starting from something else than an OPT
+
+def test_deriving_from_a_single_point_can_be_built(gui, tab):
+    """It writes no .xyz, so the new one waited for one for ever."""
+    sp = add_calc(gui, recipe=recipe(gui, "SP"))
+    tab.refresh()
+    select(gui, tab, sp.id)
+    tab.on_build()
+    key(gui, tab.tree, "c", state=CTRL)
+    key(gui, tab.tree, "v", state=CTRL)
+    new = gui.project.planned_calcs[-1]
+    assert tab.tree.selection() == (new.id,)        # so that its recipe can be chosen
+    tab.recipe_var.set(recipe(gui, "NMR"))
+    tab.recipe_combo.event_generate("<<ComboboxSelected>>")
+    gui.update()
+    tab.on_build()
+    assert new.exported, said(gui)
+    new.exported, new.orbital_source = False, new.geometry_source
+    tab.refresh()
+    tab.on_build()                                  # its orbitals are not there yet
+    assert not new.exported

@@ -32,6 +32,7 @@ from orca_workbench.core import config as config_mod
 from orca_workbench.core import geomspec as geomspec_mod
 from orca_workbench.core import inputs as inputs_mod
 from orca_workbench.core import orca_parser
+from orca_workbench.core import parent_geometry
 from orca_workbench.core import provenance as provenance_mod
 from orca_workbench.core import run_folders
 from orca_workbench.core import slurm as slurm_mod
@@ -118,16 +119,9 @@ class ProjectRunner(object):
         return rel if os.path.isabs(rel) else os.path.join(self.root, rel)
 
     def _parent_xyz(self, parent, mol):
-        """Absolute path to a parent OPT's optimised geometry (ORCA writes
-        <mol>.xyz in the run dir)."""
-        rundir = parent.rundir
-        if not rundir:
-            prec = self.recipe(parent.recipe_name)
-            if prec is None:
-                return None
-            pmol = self.project.molecule_by_filename(parent.molecule_filename) or mol
-            rundir = target_dir_rel(parent, pmol, prec)
-        return self._abs(os.path.join(rundir, mol.filename + ".xyz"))
+        """Absolute path of the file with a parent's geometry: the .xyz its
+        optimisation writes, or what it started from if it does not optimise."""
+        return parent_geometry.find(self.project, parent, self.recipe)
 
     # -- geometry -----------------------------------------------------------
     def _embed_atoms(self, calc, mol):
@@ -146,8 +140,7 @@ class ProjectRunner(object):
             if not p or not os.path.isfile(p):
                 raise ValueError("parent '{}' hasn't produced an optimised geometry yet"
                                  .format(parent.molecule_filename))
-            atoms, _ = read_xyz(p)
-            return atoms
+            return parent_geometry.read(p)
         if src.startswith("file:"):
             p = self._abs(src[len("file:"):])
             if p.endswith(".xyz"):
@@ -473,6 +466,8 @@ class ProjectRunner(object):
                     self.log("SKIP {}: parent not in this batch and not finished"
                              .format(mol.filename))
                     continue
+                if (xyz_ref or "").endswith(".inp"):
+                    xyz_ref = None      # the coordinates are there already: copied
             gate = getattr(c, "gate", None)
             if gate and gate.get("source") in jobmap:
                 deps.append(jobmap[gate["source"]])

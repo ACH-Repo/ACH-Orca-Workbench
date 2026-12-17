@@ -411,3 +411,11 @@ def test_write_structures_sdf_has_two_records(tmp_path):
     backend = coords.write_structures_file(p, _STRUCTS)
     assert backend in ("openbabel", "rdkit")
     assert open(p).read().count("$$$$") == 2               # two SDF records
+
+
+def test_xyz_files_keep_the_digits(tmp_path):
+    """The input gets eight decimals, so the .xyz it is built from must have them."""
+    atoms = [("Zn", 0.79221412, 1.52424311, -0.03609669), ("H", -12.34567891, 0.0, 100.0)]
+    path = str(tmp_path / "a.xyz")
+    coords.write_xyz(path, atoms)
+    assert coords.read_xyz(path)[0] == atoms
