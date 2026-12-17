@@ -5,6 +5,13 @@ commit messages and in `CLAUDE.md`.
 
 ## Unreleased (branch `dialog-rework`, after 1.7.0)
 
+### Run 4: macros, and a guide for AI agents
+
+**Results are safe**
+
+- `submit_all.sh`, started by hand, skips a folder that holds a finished result and
+  says so. `./submit_all.sh --replace` submits everything all the same.
+
 ### Run 3: adding and editing many calculations at once
 
 **New**

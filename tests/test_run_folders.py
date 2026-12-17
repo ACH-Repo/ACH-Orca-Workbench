@@ -245,6 +245,15 @@ def test_build_asks_before_it_replaces(shared_folder):
     assert len(gui.asked) == 3 and len(gui.sent) == 1
 
 
+def test_the_script_of_a_build_knows_what_may_be_replaced(shared_folder):
+    gui, tab = shared_folder, shared_folder.calculations
+    gui.answers = ["replace"]
+    tab._build_calcs([gui.again])
+    script = open(os.path.join(gui.project.root(), "submit_all.sh")).read()
+    line = [ln for ln in script.splitlines() if ln.startswith("submit calcs/")]
+    assert len(line) == 1 and line[0].endswith(" 000 000-41.out")
+
+
 def test_build_of_everything_passes_over_finished_ones(shared_folder):
     gui, tab = shared_folder, shared_folder.calculations
     tab.tree.selection_set(())
