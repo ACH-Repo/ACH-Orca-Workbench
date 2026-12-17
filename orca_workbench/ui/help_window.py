@@ -140,8 +140,9 @@ TABLES_AND_KEYS = [
         ("error", "ORCA reported an error."),
         ("interrupted", "Stopped before it was finished."),
         ("skipped", "Will not run: a condition was not met, or the calculation before it failed."),
-        ("check", "Same folder as another calculation: it would replace the files of that one. "
-                  "The line above the table can give it a category of its own."),
+        ("check", "Same molecule, recipe and category as another calculation, so it would replace "
+                  "the files of that one. The line above the table can give it a category of "
+                  "its own."),
     ]),
     ("Calculations: adding", [
         "Add... opens one window for everything: choose molecules on the left, recipes on the "
@@ -184,8 +185,9 @@ TABLES_AND_KEYS = [
         "planned ones. Macro > New macro... starts from an example with comments.",
         "Macro > Run macro... shows its text, then what it would change. Nothing changes "
         "before Apply, and one Ctrl+Z takes all of it back. A macro cannot submit.",
-        "The preview protects the project, not your computer: code in a macro that writes or "
-        "deletes files does so as soon as it runs. Run only macros you trust.",
+        "The preview protects the project that is open in the window, not your files: code in "
+        "a macro that writes or deletes files does so as soon as it runs, also with your save "
+        "file and results. Read it first, or let an AI agent check it.",
         "An AI agent can write one for you. Give it the two texts under Macro > Copy project "
         "summary and Copy guide for AI agents. Select the molecules first whose atoms it has to "
         "know.",

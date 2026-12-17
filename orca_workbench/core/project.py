@@ -16,7 +16,6 @@ Recipes are NOT stored here; they live as individual JSON files in data/recipes/
 
 import json
 import os
-import tempfile
 import uuid
 from dataclasses import asdict, dataclass, field
 from typing import List, Optional
@@ -359,8 +358,9 @@ def save_project(project, path=None):
         raise ValueError("No path given and project has no path set.")
     target = os.path.abspath(target)
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-    dirpath = os.path.dirname(target)
-    fd, tmp = tempfile.mkstemp(prefix=".project_", suffix=".tmp", dir=dirpath)
+    # Not tempfile.mkstemp: where writing is not allowed it never comes back on Windows.
+    tmp = os.path.join(os.path.dirname(target), ".project_{}.tmp".format(uuid.uuid4().hex[:12]))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(project.to_dict(), f, indent=2)

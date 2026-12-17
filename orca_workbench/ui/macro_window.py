@@ -7,16 +7,19 @@ macro itself runs in a process of its own (core/macro_run.py).
 
 import os
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
 from orca_workbench.core import calc_state
 from orca_workbench.core import macro_run
 from orca_workbench.ui.modal import make_modal, room_for
 
-TRUST = ("The macro works on a copy of the project, and you see what would change before "
-         "anything does. That protects the project, not the computer: a macro is a Python "
-         "program, and code in it that writes or deletes files does so as soon as it runs. "
-         "So run only what you have read or whose author you trust.")
+# The save file is a file like any other: a macro can overwrite it. What the copy protects
+# is the project this window holds in memory.
+TRUST = ("WARNING: MACRO SCRIPTS RUN PYTHON ON YOUR PC. ONLY THE PROJECT OPEN IN THIS WINDOW IS "
+         "PROTECTED BY THE PREVIEW. FILES ON YOUR PC ARE NOT, INCLUDING YOUR SAVE FILE AND "
+         "RESULTS. CHECK THE CODE CAREFULLY OR HAVE AN AI AGENT ASSIST YOU.")
+
 
 def states(app):
     """{calculation id: state}, as the Calculations tab shows them."""
@@ -61,6 +64,20 @@ class MacroWindow(tk.Toplevel):
         label.pack(side=tk.TOP, fill=tk.X, **dict(dict(pady=(0, 6)), **pack))
         label.bind("<Configure>", lambda e: label.configure(wraplength=max(200, e.width - 4)))
         return label
+
+    def _warning(self, text):
+        """Red and larger than the rest, between two exclamation marks."""
+        size = abs(tkfont.nametofont("TkDefaultFont").actual("size"))
+        row = ttk.Frame(self.body)
+        row.pack(side=tk.TOP, fill=tk.X, pady=(2, 10))
+        for side in (tk.LEFT, tk.RIGHT):
+            ttk.Label(row, text="!", style="Warning.TLabel",
+                      font=("TkDefaultFont", size * 3, "bold")).pack(side=side, padx=12)
+        label = ttk.Label(row, text=text, style="Warning.TLabel", justify=tk.CENTER,
+                          anchor=tk.CENTER, wraplength=400,
+                          font=("TkDefaultFont", size + 3, "bold"))
+        label.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        label.bind("<Configure>", lambda e: label.configure(wraplength=max(200, e.width - 4)))
 
     def _headline(self, text):
         self._say(text).configure(font=("TkDefaultFont", 11, "bold"))
@@ -116,7 +133,9 @@ class MacroWindow(tk.Toplevel):
         self._headline("The file has changed. Run it as it is now?" if changed
                        else "Run this macro?")
         self._say(self.path, "Muted.TLabel")
-        self._say(TRUST)
+        self._warning(TRUST)
+        if not macro_run.uses_project(self.source):
+            self._say(macro_run.NOT_A_MACRO, "Attention.TLabel")
         self._code()
         self._button("Cancel", self.close)
         self._button("Run", self.run)
@@ -182,6 +201,9 @@ class MacroWindow(tk.Toplevel):
         self._clear("preview")
         changes = self.result.changes
         self._headline(changes.headline() + ".")
+        if not macro_run.uses_project(self.source):
+            self._say(macro_run.NOT_A_MACRO + " If it writes any, it has already done so.",
+                      "Attention.TLabel")
         for note in self.result.notes:
             self._say(note, pady=(0, 3))
         rows = changes.rows()

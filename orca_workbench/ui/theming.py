@@ -229,12 +229,13 @@ def _is_dark(color):
 def style_notes(style, skin=None):
     """Label styles for the small print, readable on the skin's window colour
     (no skin: the native look). "Attention.TLabel" is for what needs a look, such
-    as an unknown charge; "Muted.TLabel" for hints. A fixed grey instead of the
-    latter cannot be read on the dark skins."""
+    as an unknown charge; "Warning.TLabel" for danger; "Muted.TLabel" for hints. A
+    fixed grey instead of the latter cannot be read on the dark skins."""
     skin = skin or {}
     own = bool(skin.get("ttk_base"))
     dark = own and _is_dark(skin.get("window"))
     style.configure("Attention.TLabel", foreground="#ffb454" if dark else "#a03c00")
+    style.configure("Warning.TLabel", foreground="#ff3b30" if dark else "#c00000")
     style.configure("Muted.TLabel", foreground=skin["muted"] if own else "#666666")
 
 

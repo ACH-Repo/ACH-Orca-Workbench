@@ -148,8 +148,8 @@ several rows in the same way. Locked molecules are left out.
 ## Results are not replaced without a question
 
 Two calculations with the same molecule, recipe and category would write into the
-same folder. The second one is orange, and the line above the table offers to give
-it another category. If building or submitting would replace a finished result, a
+same folder. The second one is orange, its status says "needs another category", and the
+line above the table offers to give it one. If building or submitting would replace a finished result, a
 window names the folders and asks. Its first button leaves those calculations out.
 `submit_all.sh`, started by hand, skips folders that hold a finished result and says so;
 `./submit_all.sh --replace` submits them all the same.
@@ -224,10 +224,14 @@ calculations are not changed, locked molecules stay, and what is there already i
 added twice, so you can run a macro again after a correction. An error changes nothing,
 and the message names the line.
 
-**Run only macros you trust.** The preview protects the project, not your computer. A
-macro is a Python program: if its code writes or deletes files, that happens as soon as
-it runs, and neither Cancel nor Ctrl+Z brings them back. That is why its text is shown
-first.
+**Run only macros you trust.** The preview protects the project that is open in the
+window, not the files on your computer. A macro is a Python program: if its code writes or
+deletes files, that happens as soon as it runs, and neither Cancel nor Ctrl+Z brings them
+back. Your save file, the structures and the results are such files. That is why the text
+of the macro is shown first. Read it, or let an AI agent check it.
+
+A file that never uses `project` is some other Python script and not a macro. The window
+says so before you run it.
 
 All commands are in the [guide for AI agents](https://github.com/ACH-Repo/ACH-Orca-Workbench/blob/main/orca_workbench/data/ai_guide.md),
 which people can read as well (`orca-workbench --ai-guide` prints it).

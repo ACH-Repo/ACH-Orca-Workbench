@@ -4,12 +4,14 @@ The macro gets a copy of the project and gives back a changed copy. Being a proc
 its own it cannot hold up or crash the window, it can be stopped, and nothing it does to
 its copy reaches the project: core/macro_changes.py shows the difference first.
 
-That protects the project, not the computer. A macro is an ordinary Python program with
-the rights of the user, and code in it that writes or deletes files does so at once.
+That protects the project in memory, not the computer. A macro is an ordinary Python
+program with the rights of the user, and code in it that writes or deletes files does so
+at once. The save file, the structures and the results are such files.
 
     python -m orca_workbench.core.macro_run IN.json OUT.json
 """
 
+import ast
 import base64
 import json
 import os
@@ -36,6 +38,21 @@ def read_source(path):
             return f.read()
     except (OSError, SyntaxError, UnicodeDecodeError) as e:
         raise ValueError("{} could not be read: {}".format(os.path.basename(path), e))
+
+
+def uses_project(source):
+    # type: (str) -> bool
+    """Whether the text has anything to do with `project`. Without it, it is some other
+    Python script. One that cannot be read counts as a macro: running it names the line."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return True
+    return any(isinstance(n, ast.Name) and n.id == "project" for n in ast.walk(tree))
+
+
+NOT_A_MACRO = ('This file never uses "project", so it is an ordinary Python script and not a '
+               'macro. It cannot change this project, but it can change files.')
 
 
 def example():

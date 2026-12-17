@@ -22,6 +22,7 @@ from orca_workbench.core import undo as undo_mod
 from orca_workbench.core import inputs as inputs_mod
 from orca_workbench.core import move_project
 from orca_workbench.core import open_projects
+from orca_workbench.core import start_folder
 from orca_workbench.core.inputs import Recipe
 from orca_workbench.core.project import (
     LEGACY_PROJECT_EXT, PROJECT_EXT, TEMPSAVE_NAME, Molecule, Project, find_tempsave,
@@ -218,7 +219,7 @@ class App(object):
         self.refresh_all_tabs()
         self.mark_clean()
         self.set_status("Autosaving to {} - use File > Save As for a permanent "
-                        "project.".format(TEMPSAVE_NAME))
+                        "project.".format(path))
 
     def _adopt_tempsave(self, old, new):
         # type: (str, str) -> None
@@ -1551,6 +1552,12 @@ def main(project_path=None):
     _enable_windows_dpi_awareness()
     _set_windows_taskbar_id()
     procs.note("connecting to the display {}".format(os.environ.get("DISPLAY", "")))
+    if project_path:
+        project_path = os.path.abspath(project_path)
+    folder = start_folder.settle()
+    if folder:
+        procs.note("nothing can be kept in the folder it was started in, so working in "
+                   "{}".format(folder))
     root = tk.Tk()
     _apply_ui_scaling(root)
     procs.note("building the window")

@@ -1188,6 +1188,14 @@ off the core path and gracefully degradable.
   (g) **Still writing into the program's own recipe folder** (Christian decides): editing a
   built-in recipe on the Recipes tab (it saves while typing, the star included) and deleting
   one. At the next install such a change is lost.
+  (h) **Start folder** (2026-12-17): the Start menu starts the program in System32.
+  `core/start_folder.py` moves to `~/Orcastrator` where nothing can be kept. Never use
+  `tempfile.mkstemp`/`NamedTemporaryFile(dir=...)` for a folder of the user: without write
+  access it loops 2^31 times on Windows, with no window and no message.
+  (i) **Status text** "awaiting NAME" is Christian's wording (2026-12-17). An orange row
+  (`check`) is a folder conflict whatever its text says; the line above the table explains it.
+  (j) **Macro warning** in red capitals is his text; the part on the save file was corrected:
+  only the project in memory is protected, files are not (`macro_window.TRUST`).
 
 ## Open work / TODO
 - **MoloM side of the round trip** (found 2026-12-16, Christian decides; nothing

@@ -87,6 +87,8 @@ def run(macro, project_path, apply=False, say=print):
             say("\nWhat the macro printed until then:\n" + result.output.rstrip("\n"))
         return 1
     say(preview(result))
+    if not macro_run.uses_project(source):
+        say("\n" + macro_run.NOT_A_MACRO)
     if result.changes.empty:
         return 0
     if not apply:

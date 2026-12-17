@@ -8,7 +8,7 @@ pytest.importorskip("tkinter")
 
 from orca_workbench.core import config, coords, macro_run
 from orca_workbench.core.project import save_project
-from orca_workbench.ui import macro_menu
+from orca_workbench.ui import macro_menu, macro_window
 from orca_workbench.ui.macro_window import MacroWindow
 from test_rows import on_tab
 from test_windows import add_calc, add_molecule, opt_recipe
@@ -39,6 +39,12 @@ def texts(window):
     return [w["text"] for w in window.body.winfo_children() if w.winfo_class() == "TLabel"]
 
 
+def warning(window):
+    """The red text, with its exclamation marks."""
+    return [w["text"] for row in window.body.winfo_children() for w in row.winfo_children()
+            if w.winfo_class() == "TLabel" and str(w["style"]) == "Warning.TLabel"]
+
+
 def run(gui, window):
     buttons(window)["Run"].invoke()
     assert window.phase == "running"
@@ -65,7 +71,9 @@ def test_from_the_text_to_one_step_of_undo(gui, macro):
     add_molecule(gui, "old")
     before = macro_run.fingerprint(gui.project)
     w = macro(ADD.format(opt_recipe(gui)))
-    assert w.phase == "read" and "protects the project, not the computer" in texts(w)[2]
+    assert w.phase == "read" and len(texts(w)) == 2
+    assert warning(w) == ["!", "!", macro_window.TRUST]
+    assert "INCLUDING YOUR SAVE FILE" in macro_window.TRUST
     assert '2  mol = project.add_molecule("a.xyz", charge=0)' in w.text.get("1.0", "end")
     assert w.focus_get() is not buttons(w)["Run"]
     assert run(gui, w) == "preview"
@@ -187,3 +195,14 @@ def test_recent_ones_and_a_new_one(gui, macro, tmp_path, monkeypatch):
     add_molecule(gui, "water")
     w = menu.run(new)
     assert run(gui, w) == "preview" and "Molecules: water" in w.result.output
+
+
+def test_says_when_a_script_is_no_macro(gui, macro):
+    w = macro('open("made.txt", "w").close()\nprint("a project of my own")\n')
+    assert texts(w)[-1] == macro_run.NOT_A_MACRO
+    assert run(gui, w) == "preview"
+    assert texts(w)[0] == "Nothing would change." and "already done so" in texts(w)[1]
+    w.close()
+    assert macro_run.uses_project("for m in project.molecules: pass")
+    assert macro_run.uses_project("not Python (")
+    assert not macro_run.uses_project("from a.project import b  # project\nx = 'project'")

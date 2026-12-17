@@ -218,7 +218,7 @@ def old_input(gui):
 def test_table_shows_who_shares_a_folder(shared_folder):
     gui, tab = shared_folder, shared_folder.calculations
     assert tab.tree.item("again", "tags") == ("check",)
-    assert "same folder as OPT 000 (submitted)" in tab.tree.item("again", "values")
+    assert "needs another category" in tab.tree.item("again", "values")
     assert "done" in tab.tree.item("done", "tags")
     assert "1 calculation (orange)" in tab.notices.text("shared")
     tab._separate_shared()
@@ -227,6 +227,31 @@ def test_table_shows_who_shares_a_folder(shared_folder):
     assert tab.tree.item("again", "tags") == ("notbuilt",)
     gui.app.on_undo()
     assert gui.again.category == "gen" and tab.notices.text("shared")
+
+
+def test_status_says_what_it_waits_for(shared_folder):
+    """The same recipe again, from the geometry of the first: orange, because both use one
+    folder, but the text speaks of what comes next."""
+    gui, tab = shared_folder, shared_folder.calculations
+    first = add_calc_like(gui, "first", "other")
+    second = add_calc_like(gui, "second", "other", parent="first")
+    tab.refresh()
+    assert tab.tree.item("second", "tags") == ("check",)
+    assert "awaiting OPT 000" in tab.tree.item("second", "values")
+    second.category = "free"
+    tab.refresh()
+    assert tab.tree.item("second", "tags") == ("waiting",)
+    assert "awaiting OPT 000" in tab.tree.item("second", "values")
+    assert first.category == "other"
+
+
+def add_calc_like(gui, name, category, parent=None):
+    from test_windows import add_calc
+    calc = add_calc(gui, name)
+    calc.category = category
+    if parent:
+        calc.geometry_source, calc.parent_id = "parent:" + parent, parent
+    return calc
 
 
 def test_build_asks_before_it_replaces(shared_folder):

@@ -676,10 +676,13 @@ class CalculationsTab(ttk.Frame):
         mol = self.app.project.molecule_by_filename(calc.molecule_filename)
         recipe = self.app.get_recipe(calc.recipe_name)
         ok, issue = self._validate(calc, mol, recipe)
-        other = self._shared.get(calc.id)
-        if other is not None and not calc.job_id:
-            return ("same folder as {}{}".format(
-                self._short(other), " (submitted)" if other.job_id else ""), "check")
+        if calc.id in self._shared and not calc.job_id:
+            # Orange whatever it says, because it would replace the files of another one;
+            # the line above the table explains that. The text says what comes next.
+            parent = self.app.project.calc_by_id(calc.parent_id) if calc.parent_id else None
+            if parent is not None and not self._own_state(parent)[2]:
+                return ("awaiting {}".format(self._short(parent)), "check")
+            return ("needs another category", "check")
         # Conditional gate takes precedence while the calc hasn't run: a closed
         # gate means it never will; a pending one means it's waiting on a sibling.
         if not calc.job_id:
@@ -689,7 +692,7 @@ class CalculationsTab(ttk.Frame):
             if gst == "pending":
                 gate = calc.gate or {}
                 src = self.app.project.calc_by_id(gate.get("source"))
-                return ("waiting for condition ({})".format(self._short(src) if src else "?"),
+                return ("awaiting {} (condition)".format(self._short(src) if src else "?"),
                         "waiting")
         if not calc.exported:
             if calc.parent_id:
@@ -699,7 +702,7 @@ class CalculationsTab(ttk.Frame):
                     if not pdone:
                         if not pactive and ptag in ("error", "interrupted"):
                             return ("skipped — upstream didn't finish", "skipped")
-                        return ("waiting for parent ({})".format(self._short(parent)), "waiting")
+                        return ("awaiting {}".format(self._short(parent)), "waiting")
             if not ok:
                 return (issue, "notbuilt")
             return ("ready to build", "notbuilt")

@@ -5,6 +5,21 @@ commit messages and in `CLAUDE.md`.
 
 ## Unreleased (branch `dialog-rework`, after 1.7.0)
 
+### After run 4
+
+- Started from the Windows Start menu, Orcastrator stayed invisible and kept a processor
+  busy: it tried to keep the unsaved project in `C:\Windows\System32`. Where nothing can be
+  kept in the starting folder, it now works in the folder `Orcastrator` of the home
+  directory, and the status line names the file. Saving into a folder without write access
+  could hang in the same way; now it says what is wrong.
+- The status of a calculation that waits for another one is "awaiting EPR 000". One that
+  would write into the folder of another is still orange, with the line above the table;
+  its status no longer says "same folder as ...", but "needs another category" once
+  nothing else is in the way.
+- Run macro... warns in red and in larger letters, and says that the save file and the
+  results are not protected from a macro. It also says when a file never uses `project`:
+  then it is an ordinary Python script and not a macro.
+
 ### Run 4: macros, and a guide for AI agents
 
 **Macros (new menu Macro, between Settings and Help)**
