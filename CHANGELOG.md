@@ -26,6 +26,11 @@ commit messages and in `CLAUDE.md`.
   log how the script of the project differs from the general one. Older versions of
   Orcastrator ignore the project's script and drop it when they save the project.
 - The text above the SLURM script is down to two sentences.
+- Both SLURM script windows save only when you press **Save changes**, and they stay open
+  afterwards. A line above the buttons says what was saved, when and where. It turns
+  orange, with "(not saved)" in the title, as soon as the text differs from the script in
+  use. **Close** asks before it drops an edit. The script of a project is written into the
+  project file at once; if the project has no file yet, the line says so.
 
 ### Run 4: macros, and a guide for AI agents
 

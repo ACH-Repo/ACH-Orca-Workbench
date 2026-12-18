@@ -236,6 +236,7 @@ def style_notes(style, skin=None):
     dark = own and _is_dark(skin.get("window"))
     style.configure("Attention.TLabel", foreground="#ffb454" if dark else "#a03c00")
     style.configure("Warning.TLabel", foreground="#ff3b30" if dark else "#c00000")
+    style.configure("Done.TLabel", foreground="#7ee787" if dark else "#1a7f37")
     style.configure("Muted.TLabel", foreground=skin["muted"] if own else "#666666")
 
 

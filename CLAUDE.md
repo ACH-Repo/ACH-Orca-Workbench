@@ -1201,6 +1201,10 @@ off the core path and gracefully degradable.
   `slurm.load_template(project=...)`; only `--run FILE.inp` has no project. Changes go through
   `slurm.set_project_template` (built, unsubmitted calculations have to be built again). The
   hover text of Overwrite is his and shows with tooltips off (`tip(..., always=True)`).
+  Saving is never automatic (his wish, 2026-12-18: "A user must be sure his changes were
+  applied before starting dozens of hour long calculations"): Save changes keeps the window
+  open, `state_line` says what was saved, when and where ("Done.TLabel", green) or that it is
+  not (orange), Close asks. The project window writes the .orcast at once (`save_project`).
 
 ## Open work / TODO
 - **MoloM side of the round trip** (found 2026-12-16, Christian decides; nothing

@@ -327,11 +327,13 @@ your line, such as
 #SBATCH --exclude=cstd01-010
 ```
 
-and press **Save**. The script is saved in the project file, so it also holds for
-`--execute_project`. Calculations that were built already but not submitted have to be
+and press **Save changes**. The window stays open, and the line above the buttons says
+"Saved in <project>.orcast at <time>": the script is in the project file now, so it
+also holds for `--execute_project`. As long as that line is orange and says "Not saved
+yet", jobs are built with the script from before. **Close** asks before it drops an edit. Calculations that were built already but not submitted have to be
 built again. At every Build and Submit the log says how the script of the project differs
 from the general one. To go back, press **Overwrite** again, then **Reset to general
-script** and **Save**.
+script** and **Save changes**.
 
 The script of a project does not follow later changes of the general one. Versions of
 Orcastrator from before this feature ignore it, and drop it when they save the project.
